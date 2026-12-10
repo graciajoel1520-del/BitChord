@@ -156,6 +156,7 @@ import com.music.bitchord.ui.performance.resolvePerformanceRefreshRate
 import com.music.bitchord.ui.performance.supportedPerformanceRefreshRates
 import com.music.bitchord.data.model.Account
 import com.music.bitchord.data.LocalMediaRepository
+import com.music.bitchord.download.DownloadStore
 import com.music.bitchord.data.NerdStats
 import com.music.bitchord.data.scrobbling.LastFM
 import com.music.bitchord.data.listentogether.ListenTogether
@@ -291,6 +292,7 @@ fun SettingsScreen(
     val downloadQuality by AppSettings.downloadQuality.collectAsStateWithLifecycle()
     val wifiOnlyDownloads by AppSettings.wifiOnlyDownloads.collectAsStateWithLifecycle()
     val exportDownloads by AppSettings.exportDownloads.collectAsStateWithLifecycle()
+    val downloadFolderUri by AppSettings.downloadFolderUri.collectAsStateWithLifecycle()
     val syncDownloadedPlaylists by AppSettings.syncDownloadedPlaylists.collectAsStateWithLifecycle()
     val downloadLikedSongs by AppSettings.downloadLikedSongs.collectAsStateWithLifecycle()
     val stopOnTaskRemoved by AppSettings.stopOnTaskRemoved.collectAsStateWithLifecycle()
@@ -376,6 +378,33 @@ fun SettingsScreen(
             )
         }
         AppSettings.setLocalMusicFolderUri(folder.toString())
+    }
+
+    // Read and write, unlike the local-music picker above: this one is a place
+    // files are put, not just looked through. The grant is kept across restarts
+    // and the one for the folder being replaced is let go, since the system
+    // caps how many an app may hold.
+    val downloadFolderPicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocumentTree(),
+    ) { folder ->
+        if (folder == null) return@rememberLauncherForActivityResult
+        val granted = runCatching {
+            context.contentResolver.takePersistableUriPermission(
+                folder,
+                Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION,
+            )
+        }.isSuccess
+        if (!granted) return@rememberLauncherForActivityResult
+        val previous = AppSettings.downloadFolderUri.value
+        if (previous.isNotBlank() && previous != folder.toString()) {
+            runCatching {
+                context.contentResolver.releasePersistableUriPermission(
+                    Uri.parse(previous),
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION,
+                )
+            }
+        }
+        AppSettings.setDownloadFolderUri(folder.toString())
     }
 
     /**
@@ -647,8 +676,43 @@ fun SettingsScreen(
                     title = exportDownloadsTitle,
                     checked = exportDownloads,
                     onCheckedChange = AppSettings::setExportDownloads,
-                    subtitle = "Music/BitChord".takeIf { exportDownloads },
+                    subtitle = "Music/BitChord".takeIf { exportDownloads && downloadFolderUri.isBlank() },
                 )
+            }
+            // Exported files are all that can leave the app's own storage, so
+            // where they go is only a question once exporting is on.
+            if (exportDownloads) {
+                val downloadFolderTitle = stringResource(R.string.download_folder)
+                val internalStorage = stringResource(R.string.download_folder_internal)
+                val removableStorage = stringResource(R.string.download_folder_sd)
+                row(downloadFolderTitle, "folder", "sd card", "storage", "location") {
+                    SettingsRow(
+                        icon = SfIcons.Folder,
+                        title = downloadFolderTitle,
+                        subtitle = DownloadStore.folderLabel(downloadFolderUri, internalStorage, removableStorage)
+                            ?: "Music/BitChord",
+                        onClick = { downloadFolderPicker.launch(null) },
+                    )
+                }
+                if (downloadFolderUri.isNotBlank()) {
+                    val useDefaultFolderTitle = stringResource(R.string.download_folder_use_default)
+                    row(useDefaultFolderTitle, "folder") {
+                        SettingsRow(
+                            icon = SfIcons.LibraryMusic,
+                            title = useDefaultFolderTitle,
+                            subtitle = "Music/BitChord",
+                            onClick = {
+                                runCatching {
+                                    context.contentResolver.releasePersistableUriPermission(
+                                        Uri.parse(downloadFolderUri),
+                                        Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION,
+                                    )
+                                }
+                                AppSettings.setDownloadFolderUri("")
+                            },
+                        )
+                    }
+                }
             }
             val syncPlaylistsTitle = stringResource(R.string.sync_downloaded_playlists)
             row(syncPlaylistsTitle, "playlist", "new songs", "background", "automatic") {

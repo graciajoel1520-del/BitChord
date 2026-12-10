@@ -855,6 +855,10 @@
     <string name="dolby_atmos_unavailable">Este dispositivo no admite Atmos, por lo que las canciones se reproducirán en su versión habitual</string>
 
     <string name="export_compatible_downloads">Exportar descargas compatibles</string>
+    <string name="download_folder">Carpeta de descargas</string>
+    <string name="download_folder_use_default">Usar la carpeta predeterminada</string>
+    <string name="download_folder_internal">Almacenamiento interno</string>
+    <string name="download_folder_sd">Tarjeta SD</string>
     <string name="sync_downloaded_playlists">Mantener playlists actualizadas</string>
     <string name="sync_downloaded_playlists_subtitle">Comprueba dos veces al día y descarga las canciones nuevas de tus playlists descargadas</string>
     <string name="download_liked_songs">Descargar canciones que te gustan</string>

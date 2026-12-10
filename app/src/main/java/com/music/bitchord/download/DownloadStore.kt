@@ -7,6 +7,8 @@ import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.os.StatFs
+import android.os.storage.StorageManager
+import android.provider.DocumentsContract
 import android.provider.MediaStore
 import com.music.bitchord.data.DebugLog as Log
 import com.music.bitchord.data.settings.AppSettings
@@ -47,6 +49,11 @@ import java.util.Locale
  *    media scanner is told afterwards or the file stays invisible to everything
  *    that reads the index rather than the disk.
  *
+ *  - **A folder the user picked** ([AppSettings.downloadFolderUri]) goes
+ *    through the Storage Access Framework, and is the only way to reach an SD
+ *    card from here. The file is created as a hidden `.part` document and
+ *    renamed when it is whole, the same guarantee the legacy path gives.
+ *
  * Neither side writes tags — this class only ever copies the bytes the server
  * on the other end sent. [MediaTagger] rewrites the finished file afterwards to
  * add them; the filename below is what every downloaded track carries
@@ -74,7 +81,17 @@ object DownloadStore {
      * read a boolean property the same way, so hiding the check behind a name
      * costs a `NewApi` error on the release build.
      */
-    fun needsLegacyPermission(): Boolean = Build.VERSION.SDK_INT < Build.VERSION_CODES.Q
+    fun needsLegacyPermission(): Boolean =
+        Build.VERSION.SDK_INT < Build.VERSION_CODES.Q && customTree() == null
+
+    /**
+     * The folder the user picked for exported downloads, or null for the
+     * default. Null whenever exporting is off, because then nothing leaves
+     * the app's private storage and a chosen folder has no say.
+     */
+    private fun customTree(): Uri? =
+        if (!AppSettings.exportDownloads.value) null
+        else AppSettings.downloadFolderUri.value.takeIf { it.isNotBlank() }?.let(Uri::parse)
 
     private val nameLock = Any()
     private val reservedNames = HashSet<String>()
@@ -147,7 +164,44 @@ object DownloadStore {
     }
 
     /** Free space on the volume downloads are currently being written to. */
-    fun availableBytes(context: Context): Long = StatFs(freeSpacePath(context)).availableBytes
+    fun availableBytes(context: Context): Long {
+        customTree()?.let { tree ->
+            // A provider that isn't a plain volume (a cloud drive) has no path
+            // to measure. Not knowing is not the same as being full, so the
+            // check is skipped and a real ENOSPC is reported as one later.
+            return treeVolumePath(tree)
+                ?.let { runCatching { StatFs(it).availableBytes }.getOrNull() }
+                ?: Long.MAX_VALUE
+        }
+        return StatFs(freeSpacePath(context)).availableBytes
+    }
+
+    /**
+     * A short, readable name for a picked folder — `SD card/Music/BitChord` —
+     * or null if [treeUri] isn't a folder uri. The two volume names are passed
+     * in so the caller can translate them.
+     */
+    fun folderLabel(treeUri: String, internalName: String, removableName: String): String? = runCatching {
+        val id = DocumentsContract.getTreeDocumentId(Uri.parse(treeUri))
+        if (id.startsWith("raw:")) return@runCatching id.removePrefix("raw:")
+        val volume = id.substringBefore(':')
+        val relative = id.substringAfter(':', "").trim('/')
+        val root = if (volume.equals("primary", ignoreCase = true)) internalName else removableName
+        if (relative.isEmpty()) root else "$root/$relative"
+    }.getOrNull()
+
+    /** The volume root (or raw folder) a picked tree lives on, if it has one. */
+    private fun treeVolumePath(tree: Uri): String? = runCatching {
+        val id = DocumentsContract.getTreeDocumentId(tree)
+        if (id.startsWith("raw:")) return@runCatching id.removePrefix("raw:")
+        val volume = id.substringBefore(':')
+        if (volume.equals("primary", ignoreCase = true)) {
+            @Suppress("DEPRECATION")
+            Environment.getExternalStorageDirectory().path
+        } else {
+            "/storage/$volume"
+        }
+    }.getOrNull()
 
     /**
      * Fail a transfer that cannot finish, before it writes the bytes it would
@@ -263,14 +317,47 @@ internal fun nextAvailableName(name: String, taken: (String) -> Boolean): String
      * taps download twice gets two copies rather than being told they already
      * have one.
      */
-    fun existing(context: Context, name: String): Uri? =
+    fun existing(context: Context, name: String): Uri? {
         if (!AppSettings.exportDownloads.value) {
-            privateFile(context, name).takeIf { it.exists() }?.let(Uri::fromFile)
-        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            return privateFile(context, name).takeIf { it.exists() }?.let(Uri::fromFile)
+        }
+        customTree()?.let { return treeEntry(context, it, name) }
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             mediaStoreEntry(context, name)
         } else {
             legacyFile(name).takeIf { it.exists() }?.let(Uri::fromFile)
         }
+    }
+
+    /**
+     * The document named [name] directly inside the picked folder, or null.
+     *
+     * A listing rather than a lookup: the framework has no query by name, and
+     * building the id by hand would only work for one provider.
+     */
+    private fun treeEntry(context: Context, tree: Uri, name: String): Uri? = runCatching {
+        val children = DocumentsContract.buildChildDocumentsUriUsingTree(
+            tree,
+            DocumentsContract.getTreeDocumentId(tree),
+        )
+        context.contentResolver.query(
+            children,
+            arrayOf(
+                DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+                DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+            ),
+            null,
+            null,
+            null,
+        )?.use { cursor ->
+            while (cursor.moveToNext()) {
+                if (cursor.getString(1) == name) {
+                    return@use DocumentsContract.buildDocumentUriUsingTree(tree, cursor.getString(0))
+                }
+            }
+            null
+        }
+    }.onFailure { Log.w(TAG, "folder lookup failed for $name: ${it.message}") }.getOrNull()
 
     @RequiresApi(Build.VERSION_CODES.Q)
     private fun mediaStoreEntry(context: Context, name: String): Uri? = runCatching {
@@ -298,10 +385,31 @@ internal fun nextAvailableName(name: String, taken: (String) -> Boolean): String
      * claiming a download that no longer exists. Cheap to ask, and the answer
      * is what stops the menu offering to delete nothing.
      */
-    fun exists(context: Context, uri: Uri): Boolean = runCatching {
-        if (uri.scheme == "file") return uri.path?.let { File(it).exists() } == true
-        context.contentResolver.openFileDescriptor(uri, "r")?.use { true } == true
-    }.getOrDefault(false)
+    fun exists(context: Context, uri: Uri): Boolean {
+        val opens = runCatching {
+            if (uri.scheme == "file") return uri.path?.let { File(it).exists() } == true
+            context.contentResolver.openFileDescriptor(uri, "r")?.use { true } == true
+        }.getOrDefault(false)
+        if (opens) return true
+        // A file in a picked folder that can't be opened is "gone" only if its
+        // volume is there to say so. An SD card that is out of the phone makes
+        // every track on it unreadable, and the caller forgets what it is told
+        // is gone — so pulling the card would erase the whole Downloads list
+        // for a card that comes back. Report such files as present; playing
+        // one fails on its own, and the list is intact when the card returns.
+        return isTreeDocument(context, uri) && !documentVolumeMounted(context, uri)
+    }
+
+    private fun isTreeDocument(context: Context, uri: Uri): Boolean =
+        runCatching { DocumentsContract.isDocumentUri(context, uri) }.getOrDefault(false)
+
+    private fun documentVolumeMounted(context: Context, uri: Uri): Boolean = runCatching {
+        val volume = DocumentsContract.getDocumentId(uri).substringBefore(':')
+        if (volume.equals("primary", ignoreCase = true) || volume.startsWith("raw")) return@runCatching true
+        context.getSystemService(StorageManager::class.java).storageVolumes.any {
+            it.uuid.equals(volume, ignoreCase = true) && it.state == Environment.MEDIA_MOUNTED
+        }
+    }.getOrDefault(true)
 
     fun delete(context: Context, uri: Uri): Boolean = runCatching {
         if (uri.scheme == "file") {
@@ -311,6 +419,9 @@ internal fun nextAvailableName(name: String, taken: (String) -> Boolean): String
                     file.parentFile?.deleteRecursively() == true
                 } else file.delete()
             } == true
+        } else if (isTreeDocument(context, uri)) {
+            // A document provider has no row to delete, only its own call.
+            DocumentsContract.deleteDocument(context.contentResolver, uri)
         } else {
             context.contentResolver.delete(uri, null, null) > 0
         }
@@ -333,6 +444,11 @@ internal fun nextAvailableName(name: String, taken: (String) -> Boolean): String
         private val part: File?,
         /** Set on the legacy path only: what [part] is renamed to. */
         private val target: File?,
+        /**
+         * Set on the picked-folder path only: the name [uri], a hidden `.part`
+         * document, is renamed to once the bytes are all there.
+         */
+        private val treeFinalName: String? = null,
     ) {
         internal var releaseReservation: (() -> Unit)? = null
         private var reservationReleased = false
@@ -361,6 +477,10 @@ internal fun nextAvailableName(name: String, taken: (String) -> Boolean): String
         }
 
         private fun commitNow(): Uri {
+            if (treeFinalName != null) {
+                return DocumentsContract.renameDocument(context.contentResolver, uri, treeFinalName)
+                    ?: error("Could not finish writing $name")
+            }
             if (part != null && target != null) {
                 if (!part.renameTo(target)) error("Could not finish writing $name")
                 // Nothing indexes a file that simply appeared; without this it
@@ -385,7 +505,11 @@ internal fun nextAvailableName(name: String, taken: (String) -> Boolean): String
         fun abort() {
             try {
                 part?.delete()
-                if (part == null) runCatching { context.contentResolver.delete(uri, null, null) }
+                if (treeFinalName != null) {
+                    runCatching { DocumentsContract.deleteDocument(context.contentResolver, uri) }
+                } else if (part == null) {
+                    runCatching { context.contentResolver.delete(uri, null, null) }
+                }
             } finally {
                 releaseOnce()
             }
@@ -400,7 +524,7 @@ internal fun nextAvailableName(name: String, taken: (String) -> Boolean): String
      *   download cannot start rather than that it might not finish.
      */
     fun begin(context: Context, name: String, mimeType: String): Pending {
-        requireFreeSpace(StatFs(freeSpacePath(context)).availableBytes, MIN_FREE_BYTES)
+        requireFreeSpace(availableBytes(context), MIN_FREE_BYTES)
         if (!AppSettings.exportDownloads.value) {
             val target = privateFile(context, name)
             val folder = target.parentFile ?: error("No download folder")
@@ -409,6 +533,7 @@ internal fun nextAvailableName(name: String, taken: (String) -> Boolean): String
             part.delete()
             return Pending(context, Uri.fromFile(target), name, part = part, target = target)
         }
+        customTree()?.let { return beginInTree(context, it, name) }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             val values = ContentValues().apply {
                 put(MediaStore.MediaColumns.DISPLAY_NAME, name)
@@ -438,6 +563,33 @@ internal fun nextAvailableName(name: String, taken: (String) -> Boolean): String
         val part = File(folder, "$name.part")
         part.delete()
         return Pending(context, Uri.fromFile(target), name, part = part, target = target)
+    }
+
+    /**
+     * A hidden `.part` document in the picked folder, renamed to [name] by
+     * [Pending.commit].
+     *
+     * Created as `application/octet-stream` on purpose: a provider appends the
+     * extension of whatever type it is told the file is, so declaring the real
+     * audio type here would name the partial `.name.m4a.part.m4a`.
+     */
+    private fun beginInTree(context: Context, tree: Uri, name: String): Pending {
+        val resolver = context.contentResolver
+        val partName = ".$name.part"
+        val parent = runCatching {
+            DocumentsContract.buildDocumentUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree))
+        }.getOrNull() ?: error("The download folder is not valid any more — choose it again in Settings")
+        // A leftover from a download that died mid-transfer.
+        treeEntry(context, tree, partName)?.let {
+            runCatching { DocumentsContract.deleteDocument(resolver, it) }
+        }
+        val part = runCatching {
+            DocumentsContract.createDocument(resolver, parent, "application/octet-stream", partName)
+        }.getOrElse { cause ->
+            Log.w(TAG, "could not create $partName in the download folder: ${cause.message}")
+            error("Can't write to the download folder — is the SD card inserted?")
+        } ?: error("Can't create $name in the download folder")
+        return Pending(context, part, name, part = null, target = null, treeFinalName = name)
     }
 
     @Suppress("DEPRECATION")

@@ -1099,6 +1099,10 @@
     <string name="miscellaneous_footer">When enabled, closing the app from the recent apps screen will also stop music playback.</string>
 
     <string name="export_compatible_downloads">Export compatible downloads</string>
+    <string name="download_folder">Download folder</string>
+    <string name="download_folder_use_default">Use the default folder</string>
+    <string name="download_folder_internal">Internal storage</string>
+    <string name="download_folder_sd">SD card</string>
     <string name="sync_downloaded_playlists">Keep playlists updated</string>
     <string name="sync_downloaded_playlists_subtitle">Checks twice a day and downloads songs newly added to your downloaded playlists</string>
     <string name="download_liked_songs">Download liked songs</string>
