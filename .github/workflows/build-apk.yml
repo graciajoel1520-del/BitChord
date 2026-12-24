@@ -2,20 +2,59 @@ name: Build Dev APK
 
 on:
   workflow_dispatch:
+  schedule:
+    - cron: '0 9 * * *'   # todos los días a las 09:00 UTC (04:00 en Perú)
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-dev-apk
+  cancel-in-progress: false
 
 jobs:
   build:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Merge the original project
+        id: merge
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git config user.name "build-bot"
+          git config user.email "build-bot@users.noreply.github.com"
+          git remote add upstream https://github.com/TeamBitChord/BitChord.git
+          git fetch --quiet upstream main
+          FORK=$(git rev-parse --short=10 HEAD)
+          UP=$(git rev-parse --short=10 upstream/main)
+          BASE="fork $FORK, upstream $UP"
+          LAST=$(gh release view --repo "${{ github.repository }}" --json body -q .body 2>/dev/null || true)
+          if echo "$LAST" | grep -qF "Base: $BASE"; then
+            echo "Nada nuevo desde la última compilación."
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if ! git merge --no-edit upstream/main; then
+            git merge --abort
+            echo "El proyecto original cambió algo que choca con tus cambios. Hay que resolverlo a mano."
+            exit 1
+          fi
+          echo "skip=false" >> "$GITHUB_OUTPUT"
+          echo "base=$BASE" >> "$GITHUB_OUTPUT"
 
       - uses: actions/setup-java@v4
+        if: steps.merge.outputs.skip != 'true'
         with:
           java-version: '17'
           distribution: 'temurin'
           cache: gradle
 
       - name: Use the fixed signing key
+        if: steps.merge.outputs.skip != 'true'
         env:
           DEBUG_KEYSTORE_B64: ${{ secrets.DEBUG_KEYSTORE_B64 }}
         run: |
@@ -23,12 +62,35 @@ jobs:
           mkdir -p ~/.android
           echo "$DEBUG_KEYSTORE_B64" | base64 -d > ~/.android/debug.keystore
 
-      - run: chmod +x gradlew
-
       - name: Build dev debug APK
-        run: ./gradlew :app:assembleDevDebug
+        if: steps.merge.outputs.skip != 'true'
+        run: |
+          chmod +x gradlew
+          ./gradlew :app:assembleDevDebug
 
-      - uses: actions/upload-artifact@v4
-        with:
-          name: bitchord-dev-debug
-          path: app/build/outputs/apk/dev/debug/*.apk
+      - name: Publish release
+        if: steps.merge.outputs.skip != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BASE: ${{ steps.merge.outputs.base }}
+        run: |
+          N=${{ github.run_number }}
+          mkdir -p out
+          for f in app/build/outputs/apk/dev/debug/*.apk; do
+            base=$(basename "$f" .apk)
+            abi=${base#app-dev-}
+            abi=${abi%-debug}
+            if [ "$abi" = "universal" ] || [ "$abi" = "$base" ]; then
+              name="BitChord-dev-$N.apk"
+            else
+              name="BitChord-dev-${N}_${abi}.apk"
+            fi
+            cp "$f" "out/$name"
+          done
+          ls -l out
+          NOTES=$(printf 'Build %s of this fork.\n\nBase: %s\n' "$N" "$BASE")
+          gh release create "dev-$N" out/*.apk \
+            --repo "${{ github.repository }}" \
+            --title "Dev build $N" \
+            --notes "$NOTES" \
+            --latest
