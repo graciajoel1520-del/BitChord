@@ -160,10 +160,16 @@ android {
             dimension = "env"
             applicationId = "com.dev.bitchord.tv"
             resValue("string", "app_name", "BitChord TV")
+            // Shared update code reads these; only the phone app's personal
+            // builds fill them in.
+            buildConfigField("String", "SELF_UPDATE_REPO", "\"\"")
+            buildConfigField("int", "SELF_UPDATE_BUILD", "0")
         }
         create("prod") {
             dimension = "env"
             resValue("string", "app_name", "BitChord TV")
+            buildConfigField("String", "SELF_UPDATE_REPO", "\"\"")
+            buildConfigField("int", "SELF_UPDATE_BUILD", "0")
         }
     }
 

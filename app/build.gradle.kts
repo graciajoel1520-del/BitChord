@@ -146,10 +146,18 @@ android {
             dimension = "env"
             applicationId = "com.dev.bitchord"
             resValue("string", "app_name", "BitChord Dev")
+            // A personal build can't take the official releases (another
+            // package, another signature), so it updates from the releases of
+            // the repository that built it. GitHub Actions supplies both
+            // values; a build made anywhere else gets none and never checks.
+            buildConfigField("String", "SELF_UPDATE_REPO", "\"${System.getenv("GITHUB_REPOSITORY") ?: ""}\"")
+            buildConfigField("int", "SELF_UPDATE_BUILD", "${System.getenv("GITHUB_RUN_NUMBER") ?: "0"}")
         }
         create("prod") {
             dimension = "env"
             // Matches defaultConfig — this is the package already shipped/installed.
+            buildConfigField("String", "SELF_UPDATE_REPO", "\"\"")
+            buildConfigField("int", "SELF_UPDATE_BUILD", "0")
         }
     }
 

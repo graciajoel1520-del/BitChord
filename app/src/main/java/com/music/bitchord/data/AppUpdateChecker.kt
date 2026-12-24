@@ -62,6 +62,8 @@ object AppUpdateChecker {
     )
 
     private const val CACHE_SUBDIR = "updates"
+
+    private val DEV_TAG = Regex("""dev-(\d+)""")
     private const val PARTIAL_SUFFIX = ".part"
     private const val MAX_RETRIES = 5
     private const val RETRY_BASE_DELAY_MS = 1_000L
@@ -120,6 +122,13 @@ object AppUpdateChecker {
 
     suspend fun check() = withContext(Dispatchers.IO) {
         runCatching {
+            // The releases below are the official app's, under its own package
+            // and signature. A personal build, which knows the repository that
+            // built it, could never install one — it looks at its own instead.
+            if (BuildConfig.SELF_UPDATE_REPO.isNotBlank()) {
+                checkOwnReleases()
+                return@runCatching
+            }
             val prefix = BuildConfig.UPDATE_APK_PREFIX
             val abis = Build.SUPPORTED_ABIS.toList()
             val isTv = prefix == TV_APK_PREFIX
@@ -138,6 +147,37 @@ object AppUpdateChecker {
                 )
             }
         }
+    }
+
+    /**
+     * A personal build's update: the latest release of the repository that
+     * built it, tagged `dev-<run number>`, against the run number baked into
+     * this build. Numbers rather than versions because every build of a dev
+     * app carries the same version name.
+     */
+    private fun checkOwnReleases() {
+        val repo = BuildConfig.SELF_UPDATE_REPO
+        val running = BuildConfig.SELF_UPDATE_BUILD
+        if (repo.isBlank() || running <= 0) return
+        val candidate = candidateFrom(
+            repo,
+            isTv = false,
+            Build.SUPPORTED_ABIS.toList(),
+            BuildConfig.UPDATE_APK_PREFIX,
+        ) ?: return
+        val release = candidate.release
+        val url = release["html_url"]?.jsonPrimitive?.contentOrNull ?: return
+        val offered = DEV_TAG.matchEntire(candidate.version)?.groupValues?.get(1)?.toIntOrNull() ?: return
+        if (offered <= running) return
+        val asset = candidate.asset
+        _available.value = UpdateInfo(
+            version = candidate.version,
+            releaseUrl = url,
+            apkUrl = asset?.url,
+            apkSha256 = asset?.sha256,
+            apkSize = asset?.size,
+            notes = release["body"]?.jsonPrimitive?.contentOrNull,
+        )
     }
 
     /**
