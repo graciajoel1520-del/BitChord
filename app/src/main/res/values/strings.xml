@@ -134,6 +134,14 @@
     <string name="spotify_disconnect">Disconnect</string>
     <string name="spotify_empty_playlists">No playlists on this account</string>
     <string name="spotify_empty_tracks">This playlist has no tracks</string>
+    <string name="spotify_save_to_bitchord">Save to BitChord</string>
+    <string name="spotify_update_saved_playlist">Refresh saved</string>
+    <string name="spotify_saving_playlist">Saving…</string>
+    <string name="spotify_playlist_empty">This Spotify playlist has no tracks</string>
+    <string name="spotify_playlist_no_matches">No songs from this playlist were found on YouTube Music.</string>
+    <string name="spotify_playlist_saved">Saved %1$d songs to BitChord.</string>
+    <string name="spotify_playlist_saved_partial">Saved %1$d songs; %2$d could not be matched.</string>
+    <string name="spotify_playlist_save_failed">Couldn’t save this Spotify playlist. Check your connection and try again.</string>
     <string name="spotify_track_unavailable">Couldn\'t find that song on YouTube Music</string>
     <string name="account_scrobbling">Account &amp; scrobbling</string>
     <string name="rich_presence">Rich presence</string>
@@ -485,6 +493,8 @@
     <string name="animated_cover_art_subtitle">Plays the looping video some releases ship instead of a still sleeve</string>
     <string name="dont_repeat_songs_subtitle">AutoPlay won’t suggest a song already played or suggested this session</string>
     <string name="download_quality_subtitle">%1$s per track, whatever the connection</string>
+    <string name="download_lossless_only_detail">FLAC or ALAC only; skip songs without a lossless source</string>
+    <string name="download_flac_not_found">No FLAC or ALAC was found from your enabled addons. This song was not downloaded.</string>
     <string name="filter_non_music_audio">Filter non-music audio</string>
     <string name="filter_non_music_audio_subtitle">Hides clips under 30 seconds, WAV files, voice notes, recordings and system sounds</string>
     <string name="performance">Performance</string>
