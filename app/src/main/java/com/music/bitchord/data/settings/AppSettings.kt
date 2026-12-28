@@ -129,7 +129,7 @@ enum class DownloadQuality(
     LOSSLESS(
         Int.MAX_VALUE,
         "Lossless",
-        "Bit-exact if a source has it, best Opus if not",
+        "FLAC/ALAC only; skip when unavailable",
         "~35 MB",
         true,
     ),
