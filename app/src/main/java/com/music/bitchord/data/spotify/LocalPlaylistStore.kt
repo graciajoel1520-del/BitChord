@@ -72,6 +72,16 @@ object LocalPlaylistStore {
         return playlist
     }
 
+    /** Saves or refreshes one playlist copied from the signed-in Spotify library. */
+    fun saveSpotifyPlaylist(spotifyId: String, title: String, songs: List<Song>): LocalPlaylist {
+        val id = "sp_local_$spotifyId"
+        val playlist = LocalPlaylist(id = id, title = title, songs = songs)
+        val updated = listOf(playlist) + _playlists.value.filterNot { it.id == id }
+        _playlists.value = updated
+        persist(updated)
+        return playlist
+    }
+
     fun deletePlaylist(id: String) {
         val updated = _playlists.value.filterNot { it.id == id || it.browseId == id || it.id == id.removePrefix("local:playlist:") }
         _playlists.value = updated
