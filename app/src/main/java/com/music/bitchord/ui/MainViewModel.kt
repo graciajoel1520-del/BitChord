@@ -1066,7 +1066,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         song: Song,
         onResult: (added: Int, alreadyThere: Int, failed: Int) -> Unit = { _, _, _ -> },
     ) {
-        if (!requireSignIn() || playlists.isEmpty()) return
+        if (playlists.isEmpty()) return
+        val needsAccount = playlists.any {
+            com.music.bitchord.data.spotify.LocalPlaylistStore.getPlaylist(it.browseId) == null
+        }
+        if (needsAccount && !requireSignIn()) return
         viewModelScope.launch {
             val outcomes = playlists.map { addOne(it, song) }
             onResult(
@@ -1085,13 +1089,32 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     ) {
         if (songs.isEmpty()) return onResult(0, 0, 0)
         // Answered either way: the queue's picker waits on this to close.
-        if (!requireSignIn() || playlists.isEmpty()) return onResult(0, 0, songs.size)
+        if (playlists.isEmpty()) return onResult(0, 0, songs.size)
+        val needsAccount = playlists.any {
+            com.music.bitchord.data.spotify.LocalPlaylistStore.getPlaylist(it.browseId) == null
+        }
+        if (needsAccount && !requireSignIn()) return onResult(0, 0, songs.size)
         viewModelScope.launch {
             var addedCount = 0
             var alreadyThereCount = 0
             var failedCount = 0
             val uniqueSongs = songs.distinctBy { it.videoId }
             playlists.forEach { playlist ->
+                val local = com.music.bitchord.data.spotify.LocalPlaylistStore.getPlaylist(playlist.browseId)
+                if (local != null) {
+                    uniqueSongs.forEach { song ->
+                        if (com.music.bitchord.data.spotify.LocalPlaylistStore.getPlaylist(playlist.browseId)
+                                ?.songs?.any { it.videoId == song.videoId } == true
+                        ) {
+                            alreadyThereCount++
+                        } else {
+                            com.music.bitchord.data.spotify.LocalPlaylistStore.addSong(playlist.browseId, song)
+                            appendToOpenPlaylist(playlist.browseId, song, null)
+                            addedCount++
+                        }
+                    }
+                    return@forEach
+                }
                 val openSongs = (_detailStack.value.firstOrNull { it.browseId == playlist.browseId }
                     ?.songs as? UiState.Success)?.data
                 val known = openSongs ?: YtMusicRepository.allSongs(playlist.browseId).getOrNull()
@@ -1118,6 +1141,13 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private enum class AddOutcome { ADDED, ALREADY_THERE, FAILED }
 
     private suspend fun addOne(playlist: UserPlaylist, song: Song): AddOutcome {
+        val local = com.music.bitchord.data.spotify.LocalPlaylistStore.getPlaylist(playlist.browseId)
+        if (local != null) {
+            if (local.songs.any { it.videoId == song.videoId }) return AddOutcome.ALREADY_THERE
+            com.music.bitchord.data.spotify.LocalPlaylistStore.addSong(playlist.browseId, song)
+            appendToOpenPlaylist(playlist.browseId, song, null)
+            return AddOutcome.ADDED
+        }
         val openSongs = (_detailStack.value.firstOrNull { it.browseId == playlist.browseId }
             ?.songs as? UiState.Success)?.data
         val known = openSongs
