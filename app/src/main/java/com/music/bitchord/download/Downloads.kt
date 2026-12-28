@@ -6,6 +6,7 @@ import android.content.Intent
 import android.content.SharedPreferences
 import android.media.MediaMetadataRetriever
 import android.net.Uri
+import com.music.bitchord.R
 import com.music.bitchord.data.DebugLog as Log
 import androidx.core.content.ContextCompat
 import androidx.work.BackoffPolicy
