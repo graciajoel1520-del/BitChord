@@ -821,6 +821,8 @@ private fun BitChordApp(
     // The picker opened from the Library tab, where there is no track and
     // creating the playlist is the whole errand.
     var creatingPlaylist by remember { mutableStateOf(false) }
+    // A separate, signed-out-safe path for a playlist kept in BitChord itself.
+    var creatingLocalPlaylist by remember { mutableStateOf(false) }
     // The same two, over the device's own playlists — for a track that is a
     // file on it, and for "New playlist" on Local Music's Playlists tab.
     var offlinePlaylistTarget by remember { mutableStateOf<Song?>(null) }
@@ -1122,6 +1124,24 @@ private fun BitChordApp(
             videoId = null,
             browseId = playlist.browseId,
         )
+    }
+    val localPlaylistChoices = remember(localPlaylists, context) {
+        localPlaylists.map { playlist ->
+            UserPlaylist(
+                playlistId = playlist.id,
+                title = playlist.title,
+                subtitle = context.resources.getQuantityString(
+                    R.plurals.song_count_plural,
+                    playlist.songs.size,
+                    playlist.songs.size,
+                ),
+                thumbnailUrl = playlist.songs.firstNotNullOfOrNull { it.thumbnailUrl },
+                browseIdOverride = playlist.browseId,
+            )
+        }
+    }
+    val playlistChoices = remember(playlists, localPlaylistChoices) {
+        playlists + localPlaylistChoices
     }
     // What a browse id is recorded under in Downloads.collections, when it names
     // a release downloaded whole — see BrowseTarget.downloadId. A downloaded
@@ -4035,6 +4055,7 @@ private fun BitChordApp(
                                     // does nothing; see [onBrowseLongPress].
                                     onShelfItemLongPress = onBrowseLongPress,
                                     onNewPlaylist = { creatingPlaylist = true },
+                                    onNewLocalPlaylist = { creatingLocalPlaylist = true },
                                     onImportSpotifyPlaylist = { showSpotifyImportDialog = true },
                                     onShowAll = { shelf -> navigator.push(AppRoute.LibraryShowAll(shelf)) },
                                     replay = {
@@ -5418,7 +5439,7 @@ private fun BitChordApp(
                 creatingPlaylist = false
             }
             PlaylistPickerSheet(
-                playlists = playlists,
+                playlists = playlistChoices,
                 loading = playlistsLoading,
                 song = target,
                 startCreating = target == null,
@@ -5449,9 +5470,33 @@ private fun BitChordApp(
             )
         }
 
+        if (creatingLocalPlaylist) {
+            PlaylistPickerSheet(
+                playlists = emptyList(),
+                loading = false,
+                startCreating = true,
+                offline = true,
+                onDismiss = { creatingLocalPlaylist = false },
+                onAdd = {},
+                onCreate = { title, _ ->
+                    val local = com.music.bitchord.data.spotify.LocalPlaylistStore.savePlaylist(
+                        title.trim(),
+                        emptyList(),
+                    )
+                    creatingLocalPlaylist = false
+                    viewModel.openDetail(
+                        browseId = local.browseId,
+                        title = local.title,
+                        subtitle = context.getString(R.string.local_playlist_subtitle, local.songs.size),
+                        type = BrowseType.PLAYLIST,
+                    )
+                },
+            )
+        }
+
         albumPlaylistTarget?.let { target ->
             PlaylistPickerSheet(
-                playlists = playlists,
+                playlists = playlistChoices,
                 loading = playlistsLoading,
                 song = target.songs.firstOrNull(),
                 headerTitle = target.title,
