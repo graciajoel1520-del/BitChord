@@ -3586,7 +3586,17 @@ fun SettingsChoicePage(
                     options = DownloadQuality.entries.reversed(),
                     selected = selected,
                     label = { it.localizedLabel() },
-                    detail = { stringResource(R.string.quality_per_track, it.detail, it.perTrack) },
+                    detail = {
+                        stringResource(
+                            R.string.quality_per_track,
+                            if (it == DownloadQuality.LOSSLESS) {
+                                stringResource(R.string.download_lossless_only_detail)
+                            } else {
+                                it.detail
+                            },
+                            it.perTrack,
+                        )
+                    },
                     footer = stringResource(R.string.download_quality_dialog_subtitle),
                 ) { quality ->
                     AppSettings.setDownloadQuality(quality)

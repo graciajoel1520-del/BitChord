@@ -31,6 +31,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -43,9 +44,13 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
 import com.music.bitchord.R
 import com.music.bitchord.data.settings.AppSettings
+import com.music.bitchord.data.spotify.LocalPlaylistStore
+import com.music.bitchord.data.spotify.SpotifyImportTrack
+import com.music.bitchord.data.spotify.SpotifyImporter
 import com.music.bitchord.data.spotify.SpotifyLibrary
 import com.music.bitchord.data.spotify.SpotifyPlaylist
-import com.music.bitchord.data.spotify.SpotifyTrack
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
 
 /**
  * The signed-in Spotify account's playlists. A tap opens one as an ordinary
@@ -60,9 +65,14 @@ fun SpotifyLibraryScreen(
     modifier: Modifier = Modifier,
 ) {
     val cookie by AppSettings.spotifySpdcToken.collectAsStateWithLifecycle()
+    val savedPlaylists by LocalPlaylistStore.playlists.collectAsStateWithLifecycle()
     var playlists by remember { mutableStateOf<List<SpotifyPlaylist>>(emptyList()) }
     var loading by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
+    var savingId by remember { mutableStateOf<String?>(null) }
+    var saveMessage by remember { mutableStateOf<String?>(null) }
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val scope = rememberCoroutineScope()
 
     LaunchedEffect(cookie) {
         if (cookie.isBlank()) {
@@ -120,6 +130,16 @@ fun SpotifyLibraryScreen(
                 }
             }
         } else {
+            saveMessage?.let { message ->
+                item {
+                    Text(
+                        text = message,
+                        color = MaterialTheme.colorScheme.primary,
+                        style = MaterialTheme.typography.bodyMedium,
+                        modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
+                    )
+                }
+            }
             if (loading) {
                 item {
                     Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) {
@@ -137,11 +157,65 @@ fun SpotifyLibraryScreen(
                 }
             }
             items(playlists, key = { it.id }) { item ->
+                val localId = "sp_local_${item.id}"
+                val alreadySaved = savedPlaylists.any { it.id == localId }
                 LibraryRow(
                     title = item.name,
                     subtitle = item.owner.orEmpty(),
                     imageUrl = item.imageUrl,
                     onClick = { onOpenPlaylist(item) },
+                    saveLabel = stringResource(
+                        when {
+                            savingId == item.id -> R.string.spotify_saving_playlist
+                            alreadySaved -> R.string.spotify_update_saved_playlist
+                            else -> R.string.spotify_save_to_bitchord
+                        },
+                    ),
+                    saveEnabled = savingId == null,
+                    onSave = {
+                        savingId = item.id
+                        saveMessage = null
+                        scope.launch {
+                            try {
+                                val tracks = SpotifyLibrary.tracks(item.id)
+                                if (tracks.isEmpty()) {
+                                    saveMessage = context.getString(R.string.spotify_playlist_empty)
+                                    return@launch
+                                }
+                                val (songs, unmatched) = SpotifyImporter.resolveToSongs(
+                                    tracks.map {
+                                        SpotifyImportTrack(
+                                            title = it.title,
+                                            artist = it.artist,
+                                            album = it.album,
+                                            durationMs = it.durationMs,
+                                        )
+                                    },
+                                    onProgress = { _, _ -> },
+                                )
+                                if (songs.isEmpty()) {
+                                    saveMessage = context.getString(R.string.spotify_playlist_no_matches)
+                                    return@launch
+                                }
+                                LocalPlaylistStore.saveSpotifyPlaylist(item.id, item.name, songs)
+                                saveMessage = if (unmatched.isEmpty()) {
+                                    context.getString(R.string.spotify_playlist_saved, songs.size)
+                                } else {
+                                    context.getString(
+                                        R.string.spotify_playlist_saved_partial,
+                                        songs.size,
+                                        unmatched.size,
+                                    )
+                                }
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (e: Exception) {
+                                saveMessage = context.getString(R.string.spotify_playlist_save_failed)
+                            } finally {
+                                savingId = null
+                            }
+                        }
+                    },
                 )
             }
         }
@@ -154,6 +228,9 @@ private fun LibraryRow(
     subtitle: String,
     imageUrl: String?,
     onClick: () -> Unit,
+    saveLabel: String,
+    saveEnabled: Boolean,
+    onSave: () -> Unit,
 ) {
     Row(
         modifier = Modifier
@@ -186,6 +263,9 @@ private fun LibraryRow(
                     overflow = TextOverflow.Ellipsis,
                 )
             }
+        }
+        TextButton(onClick = onSave, enabled = saveEnabled) {
+            Text(saveLabel, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
 }
