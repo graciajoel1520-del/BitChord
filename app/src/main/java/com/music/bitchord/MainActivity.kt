@@ -1161,10 +1161,21 @@ private fun BitChordApp(
         // An album or artist out of one of those folders goes stale with it.
         val folder = LocalGroups.folderOf(open) ?: open
         if (openPage.songs !is UiState.Loading &&
-            (folder == "local:downloads" || folder == CACHE_FOLDER_BROWSE_ID || Downloads.recordIdOf(open) != null ||
-                com.music.bitchord.data.spotify.LocalPlaylistStore.getPlaylist(open) != null)
+            (folder == "local:downloads" || folder == CACHE_FOLDER_BROWSE_ID || Downloads.recordIdOf(open) != null)
         ) {
             viewModel.reloadLocalDetail(open)
+        }
+    }
+    // A saved Spotify playlist is read from both its stored catalogue rows and
+    // the phone's Music library. Refresh it when the playlist itself changes;
+    // download completions are handled by the live badge state below and do
+    // not need another full scan of the device library.
+    LaunchedEffect(topDetail?.browseId, localPlaylists) {
+        val openPage = topDetail ?: return@LaunchedEffect
+        if (openPage.songs !is UiState.Loading &&
+            com.music.bitchord.data.spotify.LocalPlaylistStore.getPlaylist(openPage.browseId) != null
+        ) {
+            viewModel.reloadLocalDetail(openPage.browseId)
         }
     }
     // An offline playlist's page is the store's, and follows it: a track
@@ -2467,7 +2478,7 @@ private fun BitChordApp(
         // without a cover, and re-downloading adopts the untagged copy rather
         // than replacing it.
         val songs = requested
-            .filter { it.videoId !in saved }
+            .filter { it.localUri == null && it.videoId !in saved }
             .map { song ->
                 val cover = from?.thumbnailUrl
                 if (song.thumbnailUrl.isNullOrBlank() && !cover.isNullOrBlank()) {
