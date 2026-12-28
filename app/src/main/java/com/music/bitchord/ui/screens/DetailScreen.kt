@@ -486,10 +486,14 @@ fun DetailScreen(
     BackHandler(enabled = folderState?.selecting == true) { folderState?.clear() }
 
     // What marks a row as already downloaded, tinted from the sleeve like the
-    // rest of the page. Null on any page that is itself a reading of this
-    // device — the Downloads folder, one downloaded playlist — where every row
-    // qualifies and the badge would be decoration rather than information.
-    val downloadedTint = palette.accent.takeUnless { page.browseId.startsWith("local:") }
+    // rest of the page. Device folders and playlists downloaded whole are
+    // readings of the same files, where the badge would be decoration. A
+    // playlist saved from Spotify can mix remote tracks with local files, so
+    // its rows still need the status mark.
+    val isSavedSpotifyPlaylist = page.browseId.startsWith("local:playlist:sp_local_")
+    val downloadedTint = palette.accent.takeIf {
+        !page.browseId.startsWith("local:") || isSavedSpotifyPlaylist
+    }
 
     // Animated cover art on the header, the same feature the player has.
     // Albums only: a playlist's artwork is a collage and an artist page's is a
@@ -2113,7 +2117,7 @@ private fun CompactSongRow(
             )
         }
         if (downloadedTint != null) {
-            DownloadedBadge(song.videoId, downloadedTint)
+            DownloadedBadge(song.videoId, downloadedTint, isLocal = song.localUri != null)
         }
         RowMoreButton(onClick = onLongPress, tint = palette.onBackgroundVariant)
     }
@@ -2178,7 +2182,7 @@ private fun SuggestedSongRow(
             )
         }
         if (downloadedTint != null) {
-            DownloadedBadge(song.videoId, downloadedTint)
+            DownloadedBadge(song.videoId, downloadedTint, isLocal = song.localUri != null)
         }
         Spacer(Modifier.width(8.dp))
         Box(
