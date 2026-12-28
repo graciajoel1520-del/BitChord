@@ -30,6 +30,7 @@ fun QueuePlaylistPicker(
 ) {
     val context = LocalContext.current
     val selected = remember { songs.toList() }
+    val localPlaylists by com.music.bitchord.data.spotify.LocalPlaylistStore.playlists.collectAsState()
     val device = remember { selected.isNotEmpty() && selected.all(::usesDevicePlaylist) }
     val compatible = remember { if (device) selected else selected.filterNot(::usesDevicePlaylist) }
     val incompatible = selected.size - compatible.size
@@ -77,7 +78,22 @@ fun QueuePlaylistPicker(
             }
         }
     } else {
-        viewModel.playlists.collectAsState().value
+        val accountPlaylists = viewModel.playlists.collectAsState().value
+        remember(accountPlaylists, localPlaylists, context) {
+            accountPlaylists + localPlaylists.map { playlist ->
+                UserPlaylist(
+                    playlistId = playlist.id,
+                    title = playlist.title,
+                    subtitle = context.resources.getQuantityString(
+                        R.plurals.song_count_plural,
+                        playlist.songs.size,
+                        playlist.songs.size,
+                    ),
+                    thumbnailUrl = playlist.songs.firstNotNullOfOrNull { it.thumbnailUrl },
+                    browseIdOverride = playlist.browseId,
+                )
+            }
+        }
     }
     val loading = if (device) false else viewModel.playlistsLoading.collectAsState().value
 
