@@ -27,6 +27,8 @@ import java.util.concurrent.atomic.AtomicInteger
 data class SpotifyImportTrack(
     val title: String,
     val artist: String,
+    val album: String? = null,
+    val durationMs: Int? = null,
 )
 
 /** The result of fetching and resolving a Spotify playlist's tracks. */
@@ -271,6 +273,8 @@ object SpotifyImporter {
                     val target = TrackMatcher.Target(
                         title = track.title,
                         artist = track.artist,
+                        durationSec = track.durationMs?.takeIf { it > 0 }?.div(1000),
+                        album = track.album,
                     )
                     val bestMatch = TrackMatcher.best(candidates, target) ?: candidates.firstOrNull()
 
