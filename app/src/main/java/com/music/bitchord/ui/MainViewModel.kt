@@ -3409,7 +3409,27 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             }
         }
         com.music.bitchord.data.spotify.LocalPlaylistStore.getPlaylist(browseId)?.let { playlist ->
-            return nonEmpty(playlist.songs) { text(R.string.spotify_import_empty_playlist) }
+            // Spotify's catalogue rows were matched against YouTube Music when
+            // the playlist was saved. Match them against files already in the
+            // phone's Music library too, so the saved playlist can play those
+            // files offline and its download action won't fetch a duplicate.
+            val localSongs = LocalMediaRepository.getLocalMusic(context)
+            val songs = if (localSongs.isEmpty()) {
+                playlist.songs
+            } else {
+                playlist.songs.map { song ->
+                    if (song.localUri != null) return@map song
+                    val local = TrackMatcher.best(localSongs, TrackMatcher.targetOf(song))
+                        ?: return@map song
+                    song.copy(
+                        localUri = local.localUri,
+                        localPath = local.localPath,
+                        downloadFormat = local.downloadFormat,
+                        localDateAddedSeconds = local.localDateAddedSeconds,
+                    )
+                }
+            }
+            return nonEmpty(songs) { text(R.string.spotify_import_empty_playlist) }
         }
         remoteLibrary(browseId)?.let { return remoteSongsState(it) }
         LocalGroups.folderOf(browseId)?.let { folderId ->
