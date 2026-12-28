@@ -770,19 +770,22 @@ enum class PlaylistPrivacy(val label: String, val apiValue: String) {
 }
 
 /**
- * One of the account's own playlists, as the picker lists them.
+ * One playlist destination, as the picker lists it.
  *
- * [playlistId] is the raw id (no `VL`), because that is what the edit endpoint
- * takes; [browseId] is the same playlist addressed as a page. Keeping both
- * spares every caller from remembering which prefix each side wants.
+ * [playlistId] is the raw id (no `VL`), because that is what the YouTube edit
+ * endpoint takes; [browseId] is the same playlist addressed as a page. Local
+ * playlists provide their own [browseIdOverride] so callers can route them to
+ * the device store instead.
  */
 data class UserPlaylist(
     val playlistId: String,
     val title: String,
     val subtitle: String,
     val thumbnailUrl: String?,
+    /** A device playlist can be picked beside account playlists without a fake YouTube `VL` id. */
+    val browseIdOverride: String? = null,
 ) {
-    val browseId: String get() = "VL$playlistId"
+    val browseId: String get() = browseIdOverride ?: "VL$playlistId"
 }
 
 /**
