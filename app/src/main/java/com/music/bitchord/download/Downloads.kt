@@ -1269,8 +1269,12 @@ object Downloads {
             throw e
         } catch (e: Exception) {
             // No connection, or nothing would resolve. A complete copy in the
-            // song cache is still the song, and better saved than refused.
-            AudioCache.completeCopyOf(song.videoId)?.let(::cachedRoute)
+            // song cache is still the song, and better saved than refused —
+            // unless Lossless was requested, where an AAC cache copy would
+            // silently undo the promise made by [routeFor].
+            AudioCache.completeCopyOf(song.videoId)
+                ?.takeIf { !quality.keepsLossless || it.extension in LOSSLESS_EXTENSIONS }
+                ?.let(::cachedRoute)
                 ?.also { Log.w(TAG, "${song.videoId} could not be fetched (${e.message}); saving the cached copy") }
                 ?: throw e
         }
@@ -1501,13 +1505,19 @@ object Downloads {
      */
     private suspend fun routeFor(context: Context, track: Song, quality: DownloadQuality): Route {
         val row = SourceRegistry.parseTrackKey(track.videoId)
-        row?.let { (configId, trackId) ->
-            fromRow(track, configId, trackId, quality)?.let { kept ->
-                sourceRoute(context, track, kept)?.let { return it }
-            }
+        val fromRow = row?.let { (configId, trackId) -> fromRow(track, configId, trackId, quality) }
+        if (fromRow != null && (!quality.keepsLossless || fromRow.stream.format.isLossless == true)) {
+            sourceRoute(context, track, fromRow)?.let { return it }
         }
-        fromSources(track, quality)?.let { kept ->
-            sourceRoute(context, track, kept)?.let { return it }
+        val matched = fromSources(track, quality)
+        if (matched != null && (!quality.keepsLossless || matched.stream.format.isLossless == true)) {
+            sourceRoute(context, track, matched)?.let { return it }
+        }
+        // Lossless means the file itself must be lossless. A YouTube fallback
+        // (or a high bitrate AAC from an addon) would quietly contradict the
+        // quality the user selected, so leave the row failed with a clear reason.
+        if (quality.keepsLossless) {
+            error(context.getString(R.string.download_flac_not_found))
         }
         if (row != null) {
             val name = SourceRegistry.config(row.first)?.displayName ?: "its source"
