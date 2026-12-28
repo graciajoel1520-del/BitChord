@@ -36,6 +36,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.pulltorefresh.PullToRefreshState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -86,6 +87,7 @@ fun LibraryScreen(
     onShelfItemClick: (ShelfItem) -> Unit,
     onShelfItemLongPress: (ShelfItem) -> Unit,
     onNewPlaylist: () -> Unit,
+    onNewLocalPlaylist: (() -> Unit)? = null,
     onImportSpotifyPlaylist: (() -> Unit)? = null,
     /**
      * A shelf's "Show all" — every shelf's row here stops at five cards (see
@@ -142,6 +144,26 @@ fun LibraryScreen(
                     )
                 }
             }
+            onNewLocalPlaylist?.let { create ->
+                item(key = "create-local-playlist") {
+                    TextButton(
+                        onClick = create,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = PAGE_GUTTER),
+                    ) {
+                        Icon(
+                            imageVector = BitChordIcons.Plus,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Text(
+                            text = stringResource(Res.string.new_playlist_on_device),
+                            modifier = Modifier.padding(start = 8.dp),
+                        )
+                    }
+                }
+            }
             if (signedIn && state is UiState.Success) {
                 item(key = "chips") {
                     LibraryFilterChips(
@@ -175,6 +197,7 @@ fun LibraryScreen(
                         onItemClick = onShelfItemClick,
                         onItemLongPress = onShelfItemLongPress,
                         onNewPlaylist = onNewPlaylist,
+                        onNewLocalPlaylist = onNewLocalPlaylist,
                         onImportSpotifyPlaylist = onImportSpotifyPlaylist,
                         onShowAll = { onShowAll(emptyPlaylists) },
                     )
@@ -207,6 +230,7 @@ fun LibraryScreen(
                                 onItemClick = onShelfItemClick,
                                 onItemLongPress = onShelfItemLongPress,
                                 onNewPlaylist = onNewPlaylist,
+                                onNewLocalPlaylist = onNewLocalPlaylist,
                                 onImportSpotifyPlaylist = onImportSpotifyPlaylist,
                                 onShowAll = { onShowAll(emptyPlaylists) },
                             )
@@ -221,6 +245,7 @@ fun LibraryScreen(
                                     onItemClick = onShelfItemClick,
                                     onItemLongPress = onShelfItemLongPress,
                                     onNewPlaylist = onNewPlaylist,
+                                    onNewLocalPlaylist = onNewLocalPlaylist,
                                     onImportSpotifyPlaylist = onImportSpotifyPlaylist,
                                     onShowAll = { onShowAll(pinnedFirst) },
                                     pinnedPlaylists = pinnedPlaylists,
@@ -320,6 +345,7 @@ private fun PlaylistShelf(
     onItemClick: (ShelfItem) -> Unit,
     onItemLongPress: (ShelfItem) -> Unit,
     onNewPlaylist: () -> Unit,
+    onNewLocalPlaylist: (() -> Unit)? = null,
     onImportSpotifyPlaylist: (() -> Unit)? = null,
     onShowAll: () -> Unit,
     pinnedPlaylists: List<String> = emptyList(),
@@ -339,6 +365,14 @@ private fun PlaylistShelf(
                     subtitle = stringResource(Res.string.import_spotify_subtitle),
                     onClick = onImportSpotifyPlaylist,
                     logo = Res.drawable.spotify_logo,
+                )
+            }
+            if (onNewLocalPlaylist != null) {
+                NewShelfCard(
+                    icon = BitChordIcons.Plus,
+                    label = stringResource(Res.string.new_playlist_on_device),
+                    subtitle = stringResource(Res.string.saved_on_this_device),
+                    onClick = onNewLocalPlaylist,
                 )
             }
         }
