@@ -3413,20 +3413,51 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             // the playlist was saved. Match them against files already in the
             // phone's Music library too, so the saved playlist can play those
             // files offline and its download action won't fetch a duplicate.
-            val localSongs = LocalMediaRepository.getLocalMusic(context)
-            val songs = if (localSongs.isEmpty()) {
+            val canScanLocalMusic = LocalMediaRepository.hasStoragePermission(context)
+            val savedIds = Downloads.saved.value.keys
+            val localSongs = LocalMediaRepository.getLocalMusicCached(context).filter { local ->
+                local.videoId.startsWith("content://") || local.videoId.startsWith("file://") || local.videoId in savedIds
+            }
+            val songs = if (!canScanLocalMusic) {
                 playlist.songs
-            } else {
+            } else if (localSongs.isEmpty()) {
                 playlist.songs.map { song ->
-                    if (song.localUri != null) return@map song
-                    val local = TrackMatcher.best(localSongs, TrackMatcher.targetOf(song))
-                        ?: return@map song
-                    song.copy(
-                        localUri = local.localUri,
-                        localPath = local.localPath,
-                        downloadFormat = local.downloadFormat,
-                        localDateAddedSeconds = local.localDateAddedSeconds,
+                    if (song.localUri == null) song else song.copy(
+                        localUri = null,
+                        localPath = null,
+                        downloadFormat = null,
+                        localDateAddedSeconds = null,
+                        localDateModifiedSeconds = null,
                     )
+                }
+            } else {
+                withContext(Dispatchers.Default) {
+                    val byUri = localSongs.mapNotNull { local ->
+                        local.localUri?.let { it to local }
+                    }.toMap()
+                    playlist.songs.map { song ->
+                        val local = song.localUri?.let(byUri::get)
+                            ?: TrackMatcher.best(localSongs, TrackMatcher.targetOf(song))
+                        if (local == null) {
+                            return@map if (song.localUri == null) song else song.copy(
+                                localUri = null,
+                                localPath = null,
+                                downloadFormat = null,
+                                localDateAddedSeconds = null,
+                                localDateModifiedSeconds = null,
+                            )
+                        }
+                        song.copy(
+                            videoId = if (song.videoId.startsWith("content://") || song.videoId.startsWith("file://")) {
+                                local.videoId
+                            } else song.videoId,
+                            localUri = local.localUri,
+                            localPath = local.localPath,
+                            downloadFormat = local.downloadFormat,
+                            localDateAddedSeconds = local.localDateAddedSeconds,
+                            localDateModifiedSeconds = local.localDateModifiedSeconds,
+                        )
+                    }
                 }
             }
             return nonEmpty(songs) { text(R.string.spotify_import_empty_playlist) }
