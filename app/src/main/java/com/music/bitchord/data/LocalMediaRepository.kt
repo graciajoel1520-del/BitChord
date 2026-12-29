@@ -8,6 +8,7 @@ import android.database.Cursor
 import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.Build
+import android.os.SystemClock
 import android.provider.DocumentsContract
 import android.provider.MediaStore
 import android.provider.OpenableColumns
@@ -18,6 +19,8 @@ import com.music.bitchord.data.settings.AppSettings
 import com.music.bitchord.download.DownloadStore
 import com.music.bitchord.download.Downloads
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.Locale
@@ -26,6 +29,18 @@ object LocalMediaRepository {
 
     private const val TAG = "BitChord"
     private const val MIN_LOCAL_MUSIC_DURATION_MS = 30_000L
+    private const val LOCAL_MUSIC_CACHE_MS = 30_000L
+
+    private data class LocalMusicSnapshot(
+        val loadedAtMs: Long,
+        val folderUri: String,
+        val filterNonMusic: Boolean,
+        val hasPermission: Boolean,
+        val songs: List<Song>,
+    )
+
+    private val localMusicMutex = Mutex()
+    @Volatile private var localMusicSnapshot: LocalMusicSnapshot? = null
 
     // `mp4` only ever reaches this list as an audio row — MediaStore files a
     // video .mp4 under Video, not Audio — so it is the audio-only MP4s Dolby
@@ -267,6 +282,37 @@ object LocalMediaRepository {
         }.onFailure { Log.w(TAG, "Failed scanning device local music: ${it.message}") }
 
         extraLocalMusic?.invoke(context, songs) ?: songs
+    }
+
+    /**
+     * Reuses the recent MediaStore listing when a saved playlist is reopened.
+     * Reading every audio row is useful for the Local Music page, but repeating
+     * that full query for every playlist edit made a small action feel slow on
+     * phones with a large library. Local-library settings are part of the
+     * cache key; downloads are checked against their live records by the
+     * playlist matcher, and external file changes are picked up after 30s.
+     */
+    suspend fun getLocalMusicCached(context: Context): List<Song> = localMusicMutex.withLock {
+        val folderUri = AppSettings.localMusicFolderUri.value
+        val filterNonMusic = AppSettings.filterNonMusicAudio.value
+        val hasPermission = hasStoragePermission(context)
+        val now = SystemClock.elapsedRealtime()
+        localMusicSnapshot?.takeIf {
+            now - it.loadedAtMs < LOCAL_MUSIC_CACHE_MS &&
+                it.folderUri == folderUri &&
+                it.filterNonMusic == filterNonMusic &&
+                it.hasPermission == hasPermission
+        }?.let { return@withLock it.songs }
+
+        getLocalMusic(context).also { songs ->
+            localMusicSnapshot = LocalMusicSnapshot(
+                loadedAtMs = SystemClock.elapsedRealtime(),
+                folderUri = folderUri,
+                filterNonMusic = filterNonMusic,
+                hasPermission = hasPermission,
+                songs = songs,
+            )
+        }
     }
 
     private val AUDIO_PROJECTION = arrayOf(

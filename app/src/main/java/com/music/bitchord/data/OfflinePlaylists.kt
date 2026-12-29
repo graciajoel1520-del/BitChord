@@ -168,6 +168,11 @@ object OfflinePlaylists {
         mutate { list -> list.filterNot { it.id == id } }
     }
 
+    /** Replaces the device playlists after a user imports an app backup. */
+    fun replaceAll(playlists: List<OfflinePlaylist>) {
+        mutate { playlists.distinctBy { it.id } }
+    }
+
     private inline fun mutate(change: (List<OfflinePlaylist>) -> List<OfflinePlaylist>) {
         synchronized(lock) { publish(change(_playlists.value)) }
     }
