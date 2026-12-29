@@ -44,6 +44,9 @@
     <string name="shuffle">Aleatorio</string>
     <string name="more">Más</string>
     <string name="add_to_playlist">Añadir a la lista</string>
+    <string name="add_songs_to_playlist">Agregar canciones</string>
+    <string name="search_to_add_songs">Busca una canción para agregar a %1$s.</string>
+    <string name="playlist_empty">Esta playlist está vacía.</string>
     <string name="add_to_library">Añadir a la biblioteca</string>
     <string name="remove_from_library">Quitar de la biblioteca</string>
     <string name="download_all">Descargar todo</string>
