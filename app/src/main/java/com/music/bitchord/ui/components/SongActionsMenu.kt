@@ -308,28 +308,24 @@ fun SongActionsMenu(
 
         // The account's rows, or for a device-like song the offline
         // player's own pair: a heart that files the track under this device's
-        // Liked playlist, and the device's playlists. [likeStatus] is that
-        // playlist's answer there, not YouTube's, and neither needs an account.
-        // Remove stands without an account too: a playlist imported onto
-        // this device is the user's to edit while signed out.
-        if (canRate || onRemoveFromPlaylist != null) {
-            if (startsGroup()) IosMenuSeparator()
-            if (canRate) {
-                ActionRow(
-                    icon = SfIcons.AddToPlaylist,
-                    label = stringResource(R.string.add_to_playlist),
-                    accent = palette.accent,
-                    onClick = onAddToPlaylist,
-                )
-            }
-            onRemoveFromPlaylist?.let {
-                ActionRow(
-                    icon = SfIcons.RemoveFromPlaylist,
-                    label = stringResource(R.string.remove_from_playlist),
-                    accent = palette.accent,
-                    onClick = it,
-                )
-            }
+        // Liked playlist, and playlists. Adding to a local playlist is also
+        // available while signed out, so it must not be hidden with ratings.
+        // Remove stands without an account too: a playlist imported onto this
+        // device is the user's to edit while signed out.
+        if (startsGroup()) IosMenuSeparator()
+        ActionRow(
+            icon = SfIcons.AddToPlaylist,
+            label = stringResource(R.string.add_to_playlist),
+            accent = palette.accent,
+            onClick = onAddToPlaylist,
+        )
+        onRemoveFromPlaylist?.let {
+            ActionRow(
+                icon = SfIcons.RemoveFromPlaylist,
+                label = stringResource(R.string.remove_from_playlist),
+                accent = palette.accent,
+                onClick = it,
+            )
         }
 
         // Where the track goes next, and what is kept of it. The file rows
@@ -553,12 +549,11 @@ private fun DownloadRow(song: Song, palette: ArtworkPalette, isOffline: Boolean,
 
         null -> if (file != null) {
             ActionRow(
-                icon = SfIcons.Downloaded,
-                label = stringResource(R.string.saved_to_downloads),
-                // Keep this distinct from "Remove from this playlist" above:
-                // deleting the file only changes offline availability. The
-                // playlist row itself stays in place.
-                value = stringResource(R.string.delete_download),
+                icon = SfIcons.Trash,
+                label = stringResource(R.string.delete_download),
+                // This only removes the local audio file. The song stays in
+                // the playlist; removing its playlist row is a separate action.
+                value = stringResource(R.string.saved_to_downloads),
                 tint = palette.accent,
                 accent = palette.accent,
             ) { scope.launch { Downloads.delete(context, song.videoId) } }
