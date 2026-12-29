@@ -131,7 +131,11 @@ fun DriveBackupScreen(
                 throw e
             } catch (e: ApiException) {
                 if (e.statusCode != CommonStatusCodes.CANCELED) {
-                    connectError = e.message ?: context.getString(R.string.unknown_error)
+                    connectError = if (e.statusCode == CommonStatusCodes.DEVELOPER_ERROR) {
+                        context.getString(R.string.drive_connect_build_not_configured)
+                    } else {
+                        e.message ?: context.getString(R.string.unknown_error)
+                    }
                 }
             } catch (e: Exception) {
                 connectError = e.message ?: context.getString(R.string.unknown_error)
@@ -156,7 +160,11 @@ fun DriveBackupScreen(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                connectError = e.message ?: context.getString(R.string.unknown_error)
+                connectError = if (e is ApiException && e.statusCode == CommonStatusCodes.DEVELOPER_ERROR) {
+                    context.getString(R.string.drive_connect_build_not_configured)
+                } else {
+                    e.message ?: context.getString(R.string.unknown_error)
+                }
             }
         }
     }
