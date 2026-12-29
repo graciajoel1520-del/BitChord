@@ -244,10 +244,10 @@ object Backup {
 
     private fun exportPlaylists(): List<StoredPlaylist> = buildList {
         LocalPlaylistStore.playlists.value.forEach { playlist ->
-            add(StoredPlaylist(KIND_LOCAL, playlist.id, playlist.title, playlist.songs.map(it.stored())))
+            add(StoredPlaylist(KIND_LOCAL, playlist.id, playlist.title, playlist.songs.map { it.stored() }))
         }
         OfflinePlaylists.playlists.value.forEach { playlist ->
-            add(StoredPlaylist(KIND_OFFLINE, playlist.id, playlist.title, playlist.songs.map(it.stored())))
+            add(StoredPlaylist(KIND_OFFLINE, playlist.id, playlist.title, playlist.songs.map { it.stored() }))
         }
     }
 
