@@ -115,6 +115,7 @@
     <string name="update_failed_body">No se pudo descargar bitchord %1$s.</string>
     <string name="download_now">Descargar ahora</string>
     <string name="install_now">Instalar ahora</string>
+    <string name="update_install_permission_required">Permite a BitChord instalar actualizaciones y vuelve a la app.</string>
     <string name="later">Más tarde</string>
     <string name="remind_me_later">Recordar más tarde</string>
     <string name="try_again">Intentar de nuevo</string>
@@ -744,12 +745,13 @@
     <string name="replay_genres_disabled_subtitle">El gráfico de géneros de Replay permanece oculto mientras esta opción está desactivada</string>
     <string name="swipe_plays_next">Al deslizar una canción, se reproduce a continuación</string>
     <string name="swipe_adds_to_queue">Cuando está desactivado, deslizar añade la canción al final de la cola</string>
-    <string name="import_backup_warning">Esto reemplaza los ajustes y el historial de reproducción de este dispositivo con el contenido del archivo. Exporta primero los datos actuales si quieres conservarlos.</string>
+    <string name="import_backup_warning">Esto reemplaza los ajustes, las playlists y el historial de reproducción de este dispositivo con el contenido del archivo. Exporta primero los datos actuales si quieres conservarlos.</string>
     <string name="youtube_music_account">Cuenta de YouTube Music</string>
     <string name="tap_to_sign_in_google">Toca para iniciar sesión con Google</string>
-    <string name="export_succeeded">Se exportaron los ajustes y %1$s</string>
+    <string name="export_succeeded">Se exportaron los ajustes, las playlists y %1$s</string>
     <string name="export_failed">Error al exportar: %1$s</string>
     <string name="import_succeeded">Se importó %1$s desde v%2$s</string>
+    <string name="import_succeeded_with_playlists">Se importó %1$s y %2$d playlists desde v%3$s</string>
     <string name="import_failed">Error al importar: %1$s</string>
     <string name="unknown_error">error desconocido</string>
     <string name="no_listening_history">ningún historial de reproducción</string>
@@ -1554,6 +1556,7 @@
     <string name="drive_restore_failed">Error al restaurar: %1$s</string>
     <string name="drive_account_header">Cuenta de Google</string>
     <string name="drive_connect_failed">No se pudo conectar: %1$s</string>
+    <string name="drive_connect_build_not_configured">El inicio de sesión de Drive no está configurado para esta versión. Hay que registrar su nombre de paquete y certificado de firma en OAuth de Google Cloud.</string>
     <string name="drive_connect">Conectar Google Drive</string>
     <string name="drive_connect_subtitle">Elige una cuenta de este teléfono para la copia</string>
     <string name="drive_sign_in_again_subtitle">Se quitó el acceso a Google Drive. Inicia sesión de nuevo para seguir haciendo copias.</string>
