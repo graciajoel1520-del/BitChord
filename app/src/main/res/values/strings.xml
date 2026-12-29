@@ -67,6 +67,9 @@
     <string name="auto_unavailable_title">Content unavailable</string>
     <string name="auto_unavailable_subtitle">Reopen the folder and try again</string>
     <string name="add_to_playlist">Add to playlist</string>
+    <string name="add_songs_to_playlist">Add songs</string>
+    <string name="search_to_add_songs">Search for a song to add to %1$s.</string>
+    <string name="playlist_empty">This playlist is empty.</string>
     <string name="add_to_library">Add to library</string>
     <string name="remove_from_library">Remove from library</string>
     <string name="subscribe">Subscribe</string>
