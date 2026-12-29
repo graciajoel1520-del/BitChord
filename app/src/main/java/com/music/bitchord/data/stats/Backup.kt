@@ -3,6 +3,11 @@ package com.music.bitchord.data.stats
 import android.content.Context
 import android.net.Uri
 import com.music.bitchord.BuildConfig
+import com.music.bitchord.data.OfflinePlaylist
+import com.music.bitchord.data.OfflinePlaylists
+import com.music.bitchord.data.model.Song
+import com.music.bitchord.data.spotify.LocalPlaylist
+import com.music.bitchord.data.spotify.LocalPlaylistStore
 import com.music.bitchord.data.settings.AppSettings
 import com.music.bitchord.data.settings.SearchHistory
 import kotlinx.coroutines.Dispatchers
@@ -28,8 +33,8 @@ import java.time.format.DateTimeFormatter
  *
  * ## What is in it
  *
- * Every preference except credentials (see [AppSettings.exportPrefs]), and every
- * month of listening. Not the audio cache, the downloads or the artwork: those
+ * Every preference except credentials (see [AppSettings.exportPrefs]), saved
+ * playlists, and every month of listening. Not the audio cache, the downloads or the artwork: those
  * are megabytes that re-fetch themselves, and a backup that is mostly cache is
  * one nobody keeps.
  *
@@ -96,6 +101,7 @@ object Backup {
                 PrefValue.of(value)?.let { key to it }
             }.toMap(),
             listening = buckets,
+            playlists = exportPlaylists(),
         )
         (if (pretty) json else compactJson).encodeToStream(BackupFile.serializer(), file, out)
         out.flush()
@@ -132,14 +138,23 @@ object Backup {
             "That backup was written by a newer version of BitChord"
         }
 
+        // Build both replacement lists before mutating anything. `null` means
+        // this is an older export that predates playlist backups, so importing
+        // it must not erase playlists already on this device.
+        val restoredLocal = file.playlists?.filter { it.kind == KIND_LOCAL }?.map { it.toLocalPlaylist() }
+        val restoredOffline = file.playlists?.filter { it.kind == KIND_OFFLINE }?.map { it.toOfflinePlaylist() }
+
         ListeningStats.importAll(file.listening)
         AppSettings.importPrefs(file.settings.mapValues { it.value.decoded() })
         // Shares AppSettings' preference file, so it has already been
         // overwritten by the line above — it just doesn't know yet.
         SearchHistory.reload()
+        restoredLocal?.let(LocalPlaylistStore::replaceAll)
+        restoredOffline?.let(OfflinePlaylists::replaceAll)
         Summary(
             months = file.listening.size,
             settings = file.settings.size,
+            playlists = file.playlists?.size,
             from = file.versionName,
             at = file.exportedAt,
         )
@@ -149,6 +164,8 @@ object Backup {
     data class Summary(
         val months: Int,
         val settings: Int,
+        /** Null for older exports that had no playlist section. */
+        val playlists: Int? = null,
         val from: String,
         val at: String,
     )
@@ -171,7 +188,89 @@ object Backup {
         val exportedAt: String = "",
         val settings: Map<String, PrefValue> = emptyMap(),
         val listening: List<StoredBucket> = emptyList(),
+        /** Null only in older exports that were made before playlists were included. */
+        val playlists: List<StoredPlaylist>? = null,
     )
+
+    /** A playlist from either the app's saved Spotify lists or its local music lists. */
+    @Serializable
+    data class StoredPlaylist(
+        val kind: String,
+        val id: String,
+        val title: String,
+        val songs: List<StoredSong> = emptyList(),
+    ) {
+        fun toLocalPlaylist() = LocalPlaylist(id, title, songs.map(StoredSong::toSong))
+        fun toOfflinePlaylist() = OfflinePlaylist(id, title, songs.map(StoredSong::toSong))
+    }
+
+    /** Playlist fields needed to reopen the same tracks after a restore. */
+    @Serializable
+    data class StoredSong(
+        val videoId: String,
+        val title: String,
+        val artist: String,
+        val thumbnailUrl: String? = null,
+        val durationText: String? = null,
+        val artistId: String? = null,
+        val albumId: String? = null,
+        val albumName: String? = null,
+        val isVideo: Boolean = false,
+        val localUri: String? = null,
+        val downloadFormat: String? = null,
+        val localPath: String? = null,
+        val localDateAddedSeconds: Long? = null,
+        val localDateModifiedSeconds: Long? = null,
+        val trackNumber: Int? = null,
+    ) {
+        fun toSong() = Song(
+            videoId = videoId,
+            title = title,
+            artist = artist,
+            thumbnailUrl = thumbnailUrl,
+            durationText = durationText,
+            artistId = artistId,
+            albumId = albumId,
+            albumName = albumName,
+            isVideo = isVideo,
+            localUri = localUri,
+            downloadFormat = downloadFormat,
+            localPath = localPath,
+            localDateAddedSeconds = localDateAddedSeconds,
+            localDateModifiedSeconds = localDateModifiedSeconds,
+            trackNumber = trackNumber,
+        )
+    }
+
+    private fun exportPlaylists(): List<StoredPlaylist> = buildList {
+        LocalPlaylistStore.playlists.value.forEach { playlist ->
+            add(StoredPlaylist(KIND_LOCAL, playlist.id, playlist.title, playlist.songs.map(Song::stored)))
+        }
+        OfflinePlaylists.playlists.value.forEach { playlist ->
+            add(StoredPlaylist(KIND_OFFLINE, playlist.id, playlist.title, playlist.songs.map(Song::stored)))
+        }
+    }
+
+    private fun Song.stored() = StoredSong(
+        videoId = videoId,
+        title = title,
+        artist = artist,
+        thumbnailUrl = thumbnailUrl,
+        durationText = durationText,
+        artistId = artistId,
+        albumId = albumId,
+        albumName = albumName,
+        isVideo = isVideo,
+        localUri = localUri,
+        downloadFormat = downloadFormat,
+        localPath = localPath,
+        localDateAddedSeconds = localDateAddedSeconds,
+        localDateModifiedSeconds = localDateModifiedSeconds,
+        trackNumber = trackNumber,
+    )
+
+    private const val KIND_LOCAL = "local"
+    private const val KIND_OFFLINE = "offline"
 
     /** One preference, with the type it has to be restored as. */
     @Serializable
