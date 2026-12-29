@@ -92,7 +92,9 @@ fun ReorderPlaylistPage(
     BackHandler(onBack = onClose)
     val original = (entries as? UiState.Success)?.data.orEmpty()
     val order = remember(original) { mutableStateListOf<Song>().apply { addAll(original) } }
-    val changed = order.map { it.setVideoId } != original.map { it.setVideoId }
+    // YouTube rows have a per-entry setVideoId; locally saved playlists do
+    // not. Fall back to their track id so a reordered local list can be saved.
+    val changed = order.map { it.setVideoId ?: it.videoId } != original.map { it.setVideoId ?: it.videoId }
 
     Column(modifier.fillMaxSize().padding(top = topBarContentPadding())) {
         Row(
