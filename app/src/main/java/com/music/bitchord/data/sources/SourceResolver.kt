@@ -1211,6 +1211,7 @@ object SourceResolver {
         driftSec: Int = UPGRADE_DRIFT_SEC,
         lengthLater: (suspend () -> Int?)? = null,
         checkFileLength: Boolean = false,
+        losslessOnly: Boolean = false,
     ): SourceStream? {
         var matchOn = target
         for (query in TrackMatcher.queries(target)) {
