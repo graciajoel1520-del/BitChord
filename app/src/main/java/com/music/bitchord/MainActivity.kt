@@ -810,6 +810,10 @@ private fun BitChordApp(
     // Separate from [songActions] so the menu can close behind it — the picker
     // is the next step, not a second sheet stacked on the first.
     var playlistTarget by remember { mutableStateOf<Song?>(null) }
+    // The playlist whose Add songs action sent the user to Search. Track menus
+    // and the search result's add button keep adding to this playlist until
+    // the user cancels or leaves Search.
+    var addingSongsToPlaylist by remember { mutableStateOf<UserPlaylist?>(null) }
     // Which credited artist of a collaboration to open, or null when the picker
     // is closed. Separate from [songActions] for the same reason as
     // [playlistTarget]: the menu closes behind the picker it hands over to.
@@ -1245,6 +1249,52 @@ private fun BitChordApp(
     val showQueueNotice: (String) -> Unit = { message ->
         queueNoticeId += 1
         queueNotice = QueueActionNotice(queueNoticeId, message)
+    }
+    val addSongToActivePlaylist: (Song) -> Boolean = { song ->
+        val target = addingSongsToPlaylist
+        if (target == null) {
+            false
+        } else {
+            val local = com.music.bitchord.data.spotify.LocalPlaylistStore.getPlaylist(target.browseId)
+            if (local != null) {
+                val alreadyThere = local.songs.any { it.videoId == song.videoId }
+                if (!alreadyThere) {
+                    com.music.bitchord.data.spotify.LocalPlaylistStore.addSong(target.browseId, song)
+                    viewModel.reloadLocalDetail(target.browseId)
+                }
+                showQueueNotice(
+                    context.getString(
+                        if (alreadyThere) R.string.song_already_in_playlist else R.string.song_added_to_playlist,
+                    ),
+                )
+            } else {
+                viewModel.addToPlaylists(listOf(target), song) { added, alreadyThere, _ ->
+                    showQueueNotice(
+                        context.getString(
+                            when {
+                                added > 0 -> R.string.song_added_to_playlist
+                                alreadyThere > 0 -> R.string.song_already_in_playlist
+                                else -> R.string.failed
+                            },
+                        ),
+                    )
+                }
+            }
+            true
+        }
+    }
+    val openPlaylistAddSearch: (UserPlaylist) -> Unit = { target ->
+        addingSongsToPlaylist = target
+        navigator.clear()
+        viewModel.closeMoodGenre()
+        viewModel.clearDetail()
+        if (!target.browseId.startsWith("local:")) {
+            viewModel.setSearchSource(SearchSource.YOUTUBE)
+        }
+        selectedTab = TAB_SEARCH
+        viewModel.onQueryChange("")
+        searchFocusRequested = true
+        showQueueNotice(context.getString(R.string.search_to_add_songs, target.title))
     }
     LaunchedEffect(queueNotice?.id) {
         val shown = queueNotice ?: return@LaunchedEffect
@@ -3629,6 +3679,8 @@ private fun BitChordApp(
                                 }
                                 // This page's songs being rearranged, drawn in place of its list.
                                 val reordering = reorderTarget?.takeIf { it.browseId == page.browseId }
+                                val playlistAddTarget = viewModel.editablePlaylist(page.browseId)
+                                    ?: localPlaylistChoices.firstOrNull { it.browseId == page.browseId }
                                 DetailScreen(
                                     page = page,
                                     currentSong = player.song,
@@ -3643,6 +3695,9 @@ private fun BitChordApp(
                                     // the service, which then owns continuation loading.
                                     onSongClick = ::playDetailSongs,
                                     onSongLongPress = { openSongMenu(withAlbum(it)) },
+                                    onAddSongsToPlaylist = playlistAddTarget
+                                        ?.takeIf { page.type == BrowseType.PLAYLIST }
+                                        ?.let { target -> { openPlaylistAddSearch(target) } },
                                     onSongSwipe = { onSongSwipe(withAlbum(it)) },
                                     onPlay = { songs ->
                                         if (songs.isNotEmpty()) {
@@ -3916,8 +3971,10 @@ private fun BitChordApp(
                                             artworkUrl = song.thumbnailUrl,
                                             entityType = EntityType.TRACK,
                                         ))
-                                        viewModel.loadPlaylists()
-                                        playlistTarget = song
+                                        if (!addSongToActivePlaylist(song)) {
+                                            viewModel.loadPlaylists()
+                                            playlistTarget = song
+                                        }
                                     },
                                     onBrowseClick = { item ->
                                         viewModel.recordEntity(SearchHistoryEntity(
@@ -4050,6 +4107,10 @@ private fun BitChordApp(
                                             },
                                         )
                                     },
+                                    playlistAddTargetLabel = addingSongsToPlaylist?.title?.let {
+                                        context.getString(R.string.search_to_add_songs, it)
+                                    },
+                                    onCancelPlaylistAdd = { addingSongsToPlaylist = null },
                                 )
                                 TAB_RADIO -> MixesScreen(
                                     title = radioLabel,
@@ -4564,6 +4625,7 @@ private fun BitChordApp(
                     val onTabSelected: (Int) -> Unit = { index ->
                         navigator.clear()
                         viewModel.closeMoodGenre()
+                        if (index != TAB_SEARCH) addingSongsToPlaylist = null
                         selectedTab = index
 
                         // Every search tab tap resets the field, focuses it, and opens
@@ -4942,11 +5004,22 @@ private fun BitChordApp(
                 },
                 onAddToPlaylist = {
                     songActions = null
-                    if (song.localUri != null && (song.videoId.startsWith("content://") || song.videoId.startsWith("file://"))) {
-                        offlinePlaylistTarget = song
-                    } else {
-                        viewModel.loadPlaylists()
-                        playlistTarget = song
+                    if (!addSongToActivePlaylist(song)) {
+                        if (
+                            song.localUri != null &&
+                            (song.videoId.startsWith("content://") || song.videoId.startsWith("file://"))
+                        ) {
+                            offlinePlaylistTarget = song
+                        } else if (!signedIn) {
+                            // Guests can still add a streamed track to a playlist
+                            // kept on this device. The account picker would hide
+                            // every choice and its New Playlist action needs an
+                            // account, so use the local playlist picker here.
+                            offlinePlaylistTarget = song
+                        } else {
+                            viewModel.loadPlaylists()
+                            playlistTarget = song
+                        }
                     }
                 },
                 onRemoveFromPlaylist = editable?.let {
@@ -5728,6 +5801,19 @@ private fun BitChordApp(
             // A playlist imported onto this device (signed out, or YouTube
             // refused it) is the user's to rename and delete as well.
             val importEditable = localPlaylists.firstOrNull { it.browseId == target.browseId }
+            val editableForAdding = playlist ?: importEditable?.let { p ->
+                UserPlaylist(
+                    playlistId = p.id,
+                    title = p.title,
+                    subtitle = context.resources.getQuantityString(
+                        R.plurals.song_count_plural,
+                        p.songs.size,
+                        p.songs.size,
+                    ),
+                    thumbnailUrl = p.songs.firstNotNullOfOrNull { it.thumbnailUrl },
+                    browseIdOverride = p.browseId,
+                )
+            }
             BrowseActionsMenu(
                 // The live answer, not the one the target was built with.
                 target = target.copy(
@@ -5755,6 +5841,12 @@ private fun BitChordApp(
                     QueueShuffle.enableForNextQueue()
                     play(songs, songs.indices.random())
                 }.takeIf { target.fromCard },
+                onAddSongs = editableForAdding?.takeIf { target.type == BrowseType.PLAYLIST }?.let { p ->
+                    {
+                        browseActions = null
+                        openPlaylistAddSearch(p)
+                    }
+                },
                 onAddToPlaylists = if (target.type == BrowseType.ALBUM && target.browseId != null && signedIn) {
                     {
                         browseActions = null
