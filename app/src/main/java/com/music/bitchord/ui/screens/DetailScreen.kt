@@ -312,6 +312,8 @@ fun DetailScreen(
     onSectionItemClick: (ShelfItem) -> Unit,
     onArtistClick: (String, String) -> Unit,
     onAddSuggested: (Song) -> Unit,
+    /** Adds a track to this editable playlist from Search. */
+    onAddSongsToPlaylist: (() -> Unit)? = null,
     contentPadding: PaddingValues,
     modifier: Modifier = Modifier,
     listState: LazyListState = rememberLazyListState(),
@@ -378,6 +380,8 @@ fun DetailScreen(
     val songs = remember(rawSongs, songSort, folderSort) {
         if (folderSort != null) rawSongs.sortedForLibrary(folderSort) else rawSongs.sortedForDetail(songSort)
     }
+    val isEmptyPlaylist = page.type == BrowseType.PLAYLIST &&
+        page.songs is UiState.Success && rawSongs.isEmpty()
     // What a numbered row shows regardless of [songSort] — an album's track
     // numbers are the sleeve's own and must not relabel themselves to match
     // wherever a sort put the row. An album grouped off a device's files
@@ -716,6 +720,31 @@ fun DetailScreen(
                 }
             }
             if (!isArtist) aboutItem()
+
+            if (isEmptyPlaylist && onAddSongsToPlaylist != null) {
+                item(key = "empty-playlist") {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = HEADER_GUTTER, vertical = 28.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        Text(
+                            text = stringResource(R.string.playlist_empty),
+                            style = MaterialTheme.typography.titleMedium,
+                            color = palette.onBackgroundVariant,
+                        )
+                        Spacer(Modifier.height(14.dp))
+                        ActionPill(
+                            icon = Icons.Rounded.Add,
+                            label = stringResource(R.string.add_songs_to_playlist),
+                            onClick = onAddSongsToPlaylist,
+                            filled = true,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                }
+            }
 
             when (val state = page.songs) {
                 is UiState.Loading -> detailSkeleton(isArtist)
