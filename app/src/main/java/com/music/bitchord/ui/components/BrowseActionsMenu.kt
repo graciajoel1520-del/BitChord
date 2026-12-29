@@ -110,6 +110,8 @@ fun BrowseActionsMenu(
     onPlay: (() -> Unit)? = null,
     onShuffle: (() -> Unit)? = null,
     onAddToPlaylists: (() -> Unit)? = null,
+    /** Opens Search with this editable playlist selected as the add destination. */
+    onAddSongs: (() -> Unit)? = null,
     /** Null where the menu was opened from the page it would navigate to. */
     onOpen: (() -> Unit)? = null,
     onDownloadAll: (() -> Unit)? = null,
@@ -173,6 +175,13 @@ fun BrowseActionsMenu(
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState()),
         ) {
+            onAddSongs?.let {
+                ActionRow(
+                    icon = SfIcons.AddToPlaylist,
+                    label = stringResource(R.string.add_songs_to_playlist),
+                    onClick = it,
+                )
+            }
             if (!target.fromCard) {
                 onAddToPlaylists?.let {
                     ActionRow(
