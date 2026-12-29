@@ -64,7 +64,7 @@ fun QueuePlaylistPicker(
 
     val choices = if (device) {
         val playlists by OfflinePlaylists.playlists.collectAsState()
-        remember(playlists, context) {
+        remember(playlists, localPlaylists, context) {
             playlists.map { playlist ->
                 UserPlaylist(
                     playlistId = playlist.id,
@@ -74,6 +74,16 @@ fun QueuePlaylistPicker(
                     ),
                     thumbnailUrl = playlist.songs.firstNotNullOfOrNull { it.thumbnailUrl }
                         .takeUnless { playlist.isLiked },
+                )
+            } + localPlaylists.map { playlist ->
+                UserPlaylist(
+                    playlistId = playlist.id,
+                    title = playlist.title,
+                    subtitle = context.resources.getQuantityString(
+                        R.plurals.song_count_plural, playlist.songs.size, playlist.songs.size,
+                    ),
+                    thumbnailUrl = playlist.songs.firstNotNullOfOrNull { it.thumbnailUrl },
+                    browseIdOverride = playlist.browseId,
                 )
             }
         }
@@ -148,12 +158,37 @@ private fun addToDevicePlaylists(
     picked: List<UserPlaylist>,
     songs: List<Song>,
 ): Triple<Int, Int, Int> {
-    val ids = picked.map { it.playlistId }.distinct()
-    if (ids.isEmpty()) return Triple(0, 0, songs.size)
-    val held = OfflinePlaylists.playlists.value.filter { it.id in ids }
-        .map { playlist -> playlist.songs.mapNotNullTo(HashSet()) { it.localUri } }
-    val distinct = songs.distinctBy { it.localUri }
-    val alreadyThere = distinct.count { song -> held.isNotEmpty() && held.all { song.localUri in it } }
-    if (runCatching { OfflinePlaylists.add(ids, songs) }.isFailure) return Triple(0, 0, songs.size)
-    return Triple(distinct.size - alreadyThere, alreadyThere + songs.size - distinct.size, 0)
+    val distinct = songs.filter { it.localUri != null }.distinctBy { it.localUri }
+    if (picked.isEmpty()) return Triple(0, 0, distinct.size)
+    val offlineIds = OfflinePlaylists.playlists.value.mapTo(HashSet()) { it.id }
+    var added = 0
+    var alreadyThere = 0
+    var failed = 0
+    distinct.forEach { song ->
+        var wasAdded = false
+        var didFail = false
+        picked.distinctBy { it.playlistId }.forEach playlistLoop@ { playlist ->
+            val local = com.music.bitchord.data.spotify.LocalPlaylistStore.getPlaylist(playlist.browseId)
+            if (local != null) {
+                if (local.songs.any { it.videoId == song.videoId }) return@playlistLoop
+                runCatching {
+                    com.music.bitchord.data.spotify.LocalPlaylistStore.addSong(playlist.browseId, song)
+                }.onSuccess { wasAdded = true }.onFailure { didFail = true }
+            } else if (playlist.playlistId in offlineIds) {
+                val current = OfflinePlaylists.playlists.value.firstOrNull { it.id == playlist.playlistId }
+                if (current?.songs?.any { it.localUri == song.localUri } == true) return@playlistLoop
+                runCatching { OfflinePlaylists.add(listOf(playlist.playlistId), listOf(song)) }
+                    .onSuccess { result -> wasAdded = wasAdded || result.added > 0 }
+                    .onFailure { didFail = true }
+            } else {
+                didFail = true
+            }
+        }
+        when {
+            didFail -> failed++
+            wasAdded -> added++
+            else -> alreadyThere++
+        }
+    }
+    return Triple(added, alreadyThere, failed + songs.size - distinct.size)
 }
