@@ -555,7 +555,10 @@ private fun DownloadRow(song: Song, palette: ArtworkPalette, isOffline: Boolean,
             ActionRow(
                 icon = SfIcons.Downloaded,
                 label = stringResource(R.string.saved_to_downloads),
-                value = stringResource(R.string.delete),
+                // Keep this distinct from "Remove from this playlist" above:
+                // deleting the file only changes offline availability. The
+                // playlist row itself stays in place.
+                value = stringResource(R.string.delete_download),
                 tint = palette.accent,
                 accent = palette.accent,
             ) { scope.launch { Downloads.delete(context, song.videoId) } }
