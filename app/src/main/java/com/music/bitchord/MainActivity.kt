@@ -1168,8 +1168,19 @@ private fun BitChordApp(
     }
     // A saved Spotify playlist is read from both its stored catalogue rows and
     // the phone's Music library. Refresh it when the playlist itself changes;
-    // download completions are handled by the live badge state below and do
-    // not need another full scan of the device library.
+    // A newly downloaded song's badge reads the live saved-id set directly,
+    // so only deletions need a playlist refresh to clear a stale local URI.
+    var previousSavedIds by remember { mutableStateOf(savedDownloads.keys.toSet()) }
+    LaunchedEffect(savedDownloads, topDetail?.browseId) {
+        val removed = previousSavedIds - savedDownloads.keys
+        previousSavedIds = savedDownloads.keys.toSet()
+        val openPage = topDetail ?: return@LaunchedEffect
+        if (removed.isNotEmpty() && openPage.songs !is UiState.Loading &&
+            com.music.bitchord.data.spotify.LocalPlaylistStore.getPlaylist(openPage.browseId) != null
+        ) {
+            viewModel.reloadLocalDetail(openPage.browseId)
+        }
+    }
     LaunchedEffect(topDetail?.browseId, localPlaylists) {
         val openPage = topDetail ?: return@LaunchedEffect
         if (openPage.songs !is UiState.Loading &&
@@ -3716,14 +3727,24 @@ private fun BitChordApp(
                                                 onSave = { reordered ->
                                                     val original = (reorderEntries as? UiState.Success)?.data.orEmpty()
                                                     reorderSaving = true
-                                                    viewModel.reorderPlaylist(reordering, original, reordered) { saved ->
+                                                    val localPlaylist = com.music.bitchord.data.spotify.LocalPlaylistStore
+                                                        .getPlaylist(reordering.browseId)
+                                                    if (localPlaylist != null) {
+                                                        com.music.bitchord.data.spotify.LocalPlaylistStore
+                                                            .replaceSongs(reordering.browseId, reordered)
                                                         reorderSaving = false
-                                                        showQueueNotice(
-                                                            context.getString(
-                                                                if (saved) R.string.playlist_reordered else R.string.reorder_failed,
-                                                            ),
-                                                        )
-                                                        if (saved && reorderTarget == reordering) reorderTarget = null
+                                                        showQueueNotice(context.getString(R.string.playlist_reordered))
+                                                        if (reorderTarget == reordering) reorderTarget = null
+                                                    } else {
+                                                        viewModel.reorderPlaylist(reordering, original, reordered) { saved ->
+                                                            reorderSaving = false
+                                                            showQueueNotice(
+                                                                context.getString(
+                                                                    if (saved) R.string.playlist_reordered else R.string.reorder_failed,
+                                                                ),
+                                                            )
+                                                            if (saved && reorderTarget == reordering) reorderTarget = null
+                                                        }
                                                     }
                                                 },
                                             )
@@ -5558,6 +5579,20 @@ private fun BitChordApp(
                             .takeUnless { playlist.isLiked },
                     )
                 }
+            } + remember(localPlaylists, context) {
+                localPlaylists.map { playlist ->
+                    UserPlaylist(
+                        playlistId = playlist.id,
+                        title = playlist.title,
+                        subtitle = context.resources.getQuantityString(
+                            R.plurals.song_count_plural,
+                            playlist.songs.size,
+                            playlist.songs.size,
+                        ),
+                        thumbnailUrl = playlist.songs.firstNotNullOfOrNull { it.thumbnailUrl },
+                        browseIdOverride = playlist.browseId,
+                    )
+                }
             }
             PlaylistPickerSheet(
                 playlists = choices,
@@ -5568,14 +5603,33 @@ private fun BitChordApp(
                 onDismiss = dismiss,
                 onAdd = { picked ->
                     target?.let { song ->
-                        val result = OfflinePlaylists.add(picked.mapTo(HashSet()) { it.playlistId }, listOf(song))
+                        var added = 0
+                        var alreadyThere = 0
+                        val localTargets = picked.mapNotNull {
+                            com.music.bitchord.data.spotify.LocalPlaylistStore.getPlaylist(it.browseId)
+                        }
+                        val offlineIds = picked.filter {
+                            com.music.bitchord.data.spotify.LocalPlaylistStore.getPlaylist(it.browseId) == null
+                        }.mapTo(HashSet()) { it.playlistId }
+                        val offlineResult = OfflinePlaylists.add(offlineIds, listOf(song))
+                        added += offlineResult.added
+                        alreadyThere += offlineResult.alreadyThere
+                        localTargets.forEach { playlist ->
+                            val current = com.music.bitchord.data.spotify.LocalPlaylistStore.getPlaylist(playlist.browseId)
+                            if (current?.songs?.any { it.videoId == song.videoId } == true) {
+                                alreadyThere++
+                            } else {
+                                com.music.bitchord.data.spotify.LocalPlaylistStore.addSong(playlist.browseId, song)
+                                added++
+                            }
+                        }
                         showQueueNotice(
                             when {
-                                result.added > 1 -> context.resources.getQuantityString(
-                                    R.plurals.added_to_playlists_notice, result.added, result.added,
+                                added > 1 -> context.resources.getQuantityString(
+                                    R.plurals.added_to_playlists_notice, added, added,
                                 )
-                                result.added == 1 -> context.getString(R.string.song_added_to_playlist)
-                                result.alreadyThere > 0 -> context.getString(R.string.song_already_in_playlist)
+                                added == 1 -> context.getString(R.string.song_added_to_playlist)
+                                alreadyThere > 0 -> context.getString(R.string.song_already_in_playlist)
                                 else -> context.getString(R.string.failed)
                             },
                         )
@@ -5832,6 +5886,37 @@ private fun BitChordApp(
                                 onFailure = { UiState.Error(context.getString(R.string.failed)) },
                             )
                         }
+                    }
+                } ?: importEditable?.let { p ->
+                    {
+                        browseActions = null
+                        if (detail?.browseId != p.browseId) {
+                            viewModel.openDetail(
+                                browseId = p.browseId,
+                                title = p.title,
+                                subtitle = context.resources.getQuantityString(
+                                    R.plurals.song_count_plural,
+                                    p.songs.size,
+                                    p.songs.size,
+                                ),
+                                thumbnailUrl = p.songs.firstNotNullOfOrNull { it.thumbnailUrl },
+                                type = BrowseType.PLAYLIST,
+                            )
+                        }
+                        detailSearching = false
+                        reorderTarget = UserPlaylist(
+                            playlistId = p.id,
+                            title = p.title,
+                            subtitle = context.resources.getQuantityString(
+                                R.plurals.song_count_plural,
+                                p.songs.size,
+                                p.songs.size,
+                            ),
+                            thumbnailUrl = p.songs.firstNotNullOfOrNull { it.thumbnailUrl },
+                            browseIdOverride = p.browseId,
+                        )
+                        reorderEntries = UiState.Success(p.songs)
+                        reorderSaving = false
                     }
                 },
                 onDelete = playlist?.let { p ->
@@ -6929,6 +7014,16 @@ private fun UpdateDialogHost(
     onClose: () -> Unit,
 ) {
     val context = LocalContext.current
+    val installPermission = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult(),
+    ) {
+        if (AppUpdateChecker.needsInstallPermission(context)) {
+            Toast.makeText(context, R.string.update_install_permission_required, Toast.LENGTH_LONG).show()
+        } else {
+            (AppUpdateChecker.download.value as? AppUpdateChecker.DownloadState.Ready)
+                ?.let { AppUpdateChecker.installApk(context, it.file) }
+        }
+    }
     UpdateAvailableDialog(
         version = update.version,
         notes = update.notes,
@@ -6950,7 +7045,13 @@ private fun UpdateDialogHost(
         },
         onInstall = {
             val ready = AppUpdateChecker.download.value as? AppUpdateChecker.DownloadState.Ready
-            ready?.let { AppUpdateChecker.installApk(context, it.file) }
+            ready?.let {
+                if (AppUpdateChecker.needsInstallPermission(context)) {
+                    installPermission.launch(AppUpdateChecker.installPermissionIntent(context))
+                } else {
+                    AppUpdateChecker.installApk(context, it.file)
+                }
+            }
         },
         onOpenReleasePage = {
             AppUpdateChecker.resetDownload()
