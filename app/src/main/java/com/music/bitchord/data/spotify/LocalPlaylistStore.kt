@@ -3,6 +3,12 @@ package com.music.bitchord.data.spotify
 import android.content.Context
 import android.content.SharedPreferences
 import com.music.bitchord.data.model.Song
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.conflate
+import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import org.json.JSONArray
@@ -21,13 +27,19 @@ object LocalPlaylistStore {
     private const val KEY_PLAYLISTS = "playlists_json"
 
     private lateinit var prefs: SharedPreferences
+    private val io = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     private val _playlists = MutableStateFlow<List<LocalPlaylist>>(emptyList())
     val playlists = _playlists.asStateFlow()
 
     fun init(context: Context) {
+        if (this::prefs.isInitialized) return
         prefs = context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
         load()
+        val loaded = _playlists.value
+        io.launch {
+            playlists.filter { it !== loaded }.conflate().collect(::persist)
+        }
     }
 
     private fun load() {
@@ -54,6 +66,15 @@ object LocalPlaylistStore {
                         albumId = sObj.optString("albumId", null).takeIf { !it.isNullOrBlank() && it != "null" },
                         albumName = sObj.optString("albumName", null).takeIf { !it.isNullOrBlank() && it != "null" },
                         isVideo = sObj.optBoolean("isVideo", false),
+                        // Older saved lists could contain a local file's URI
+                        // as its videoId without persisting localUri separately.
+                        localUri = sObj.optString("localUri", null)
+                            .takeIf { !it.isNullOrBlank() && it != "null" }
+                            ?: sObj.optString("videoId", "").takeIf {
+                                it.startsWith("content://") || it.startsWith("file://")
+                            },
+                        localPath = sObj.optString("localPath", null).takeIf { !it.isNullOrBlank() && it != "null" },
+                        localDateAddedSeconds = sObj.optLong("localDateAddedSeconds", 0L).takeIf { it > 0L },
                     )
                     songs.add(song)
                 }
@@ -68,7 +89,6 @@ object LocalPlaylistStore {
         val playlist = LocalPlaylist(id = id, title = title, songs = songs)
         val updated = listOf(playlist) + _playlists.value.filterNot { it.id == id }
         _playlists.value = updated
-        persist(updated)
         return playlist
     }
 
@@ -78,14 +98,12 @@ object LocalPlaylistStore {
         val playlist = LocalPlaylist(id = id, title = title, songs = songs)
         val updated = listOf(playlist) + _playlists.value.filterNot { it.id == id }
         _playlists.value = updated
-        persist(updated)
         return playlist
     }
 
     fun deletePlaylist(id: String) {
         val updated = _playlists.value.filterNot { it.id == id || it.browseId == id || it.id == id.removePrefix("local:playlist:") }
         _playlists.value = updated
-        persist(updated)
     }
 
     fun renamePlaylist(id: String, newTitle: String) {
@@ -96,7 +114,6 @@ object LocalPlaylistStore {
             } else it
         }
         _playlists.value = updated
-        persist(updated)
     }
 
     /**
@@ -111,7 +128,15 @@ object LocalPlaylistStore {
             if (index < 0) playlist else playlist.copy(songs = playlist.songs.filterIndexed { i, _ -> i != index })
         }
         _playlists.value = updated
-        persist(updated)
+    }
+
+    /** Replaces a local playlist's ordering with the order shown by its editor. */
+    fun replaceSongs(browseId: String, songs: List<Song>) {
+        val target = getPlaylist(browseId)?.id ?: return
+        val updated = _playlists.value.map { playlist ->
+            if (playlist.id == target) playlist.copy(songs = songs) else playlist
+        }
+        _playlists.value = updated
     }
 
     /** Puts [song] at the end of the playlist at [browseId], unless it is there already. */
@@ -125,7 +150,11 @@ object LocalPlaylistStore {
             }
         }
         _playlists.value = updated
-        persist(updated)
+    }
+
+    /** Replaces every saved playlist, as one restore from an exported backup. */
+    fun replaceAll(playlists: List<LocalPlaylist>) {
+        _playlists.value = playlists.distinctBy { it.id }
     }
 
     fun getPlaylist(id: String): LocalPlaylist? {
@@ -153,6 +182,9 @@ object LocalPlaylistStore {
                     sObj.put("albumId", song.albumId)
                     sObj.put("albumName", song.albumName)
                     sObj.put("isVideo", song.isVideo)
+                    sObj.put("localUri", song.localUri)
+                    sObj.put("localPath", song.localPath)
+                    sObj.put("localDateAddedSeconds", song.localDateAddedSeconds)
                     songsArray.put(sObj)
                 }
                 pObj.put("songs", songsArray)
