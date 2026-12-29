@@ -465,7 +465,16 @@ fun SettingsScreen(
         backupScope.launch {
             importStatus = Backup.importFrom(context, source).fold(
                 onSuccess = {
-                    context.getString(R.string.import_succeeded, context.countOfMonths(it.months), it.from)
+                    if (it.playlists == null) {
+                        context.getString(R.string.import_succeeded, context.countOfMonths(it.months), it.from)
+                    } else {
+                        context.getString(
+                            R.string.import_succeeded_with_playlists,
+                            context.countOfMonths(it.months),
+                            it.playlists,
+                            it.from,
+                        )
+                    }
                 },
                 onFailure = {
                     context.getString(R.string.import_failed, it.message ?: context.getString(R.string.unknown_error))
