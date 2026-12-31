@@ -11,16 +11,26 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: actions/setup-java@v4
         with:
           java-version: '17'
           distribution: temurin
           cache: gradle
       - name: Apply requested changes
-        run: git apply --index --whitespace=nowarn bitchord-changes.patch
+        run: |
+          if [ -f bitchord-changes.patch ]; then
+            git apply --index --whitespace=nowarn bitchord-changes.patch
+            git rm bitchord-changes.patch
+            git config user.name 'BitChord build'
+            git config user.email 'build-bot@users.noreply.github.com'
+            git commit -m 'Apply playlist and download format changes'
+            git push origin HEAD:main
+          fi
       - name: Use existing debug signing key
         env:
-          DEBUG_KEYSTORE_B64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
+          DEBUG_KEYSTORE_B64: ${{ secrets.DEBUG_KEYSTORE_B64 }}
           LASTFM_API_KEY: ${{ secrets.LASTFM_API_KEY }}
           LASTFM_SECRET: ${{ secrets.LASTFM_SECRET }}
           LISTEN_TOGETHER_SERVER: ${{ secrets.LISTEN_TOGETHER_SERVER }}
@@ -34,13 +44,6 @@ jobs:
         run: |
           chmod +x gradlew
           ./gradlew :app:assembleDevDebug
-      - name: Save source changes
-        run: |
-          git config user.name 'BitChord build'
-          git config user.email 'build-bot@users.noreply.github.com'
-          git rm bitchord-changes.patch
-          git commit -m 'Apply playlist and download format changes'
-          git push origin HEAD:main
       - name: Publish APK
         env:
           GH_TOKEN: ${{ github.token }}
