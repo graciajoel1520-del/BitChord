@@ -1,0 +1,47 @@
+name: Build customized BitChord APK
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          java-version: '17'
+          distribution: temurin
+          cache: gradle
+      - name: Apply requested changes
+        run: git apply --index --whitespace=nowarn bitchord-changes.patch
+      - name: Use existing debug signing key
+        env:
+          DEBUG_KEYSTORE_B64: ${{ secrets.DEBUG_KEYSTORE_B64 }}
+        run: |
+          test -n "$DEBUG_KEYSTORE_B64" || { echo 'Missing debug signing key'; exit 1; }
+          mkdir -p ~/.android
+          echo "$DEBUG_KEYSTORE_B64" | base64 -d > ~/.android/debug.keystore
+      - name: Build APK
+        run: |
+          chmod +x gradlew
+          ./gradlew :app:assembleDevDebug
+      - name: Save source changes
+        run: |
+          git config user.name 'BitChord build'
+          git config user.email 'build-bot@users.noreply.github.com'
+          git rm bitchord-changes.patch
+          git commit -m 'Apply playlist and download format changes'
+          git push origin HEAD:main
+      - name: Publish APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p out
+          for f in app/build/outputs/apk/dev/debug/*.apk; do
+            cp "$f" "out/$(basename "$f")"
+          done
+          gh release create "custom-$GITHUB_RUN_NUMBER" out/*.apk --title "BitChord personalizado $GITHUB_RUN_NUMBER" --notes 'Cambios de playlists y selección de formato de descarga.'
