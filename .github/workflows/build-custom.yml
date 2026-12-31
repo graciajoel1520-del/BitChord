@@ -20,11 +20,16 @@ jobs:
         run: git apply --index --whitespace=nowarn bitchord-changes.patch
       - name: Use existing debug signing key
         env:
-          DEBUG_KEYSTORE_B64: ${{ secrets.DEBUG_KEYSTORE_B64 }}
+          DEBUG_KEYSTORE_B64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
+          LASTFM_API_KEY: ${{ secrets.LASTFM_API_KEY }}
+          LASTFM_SECRET: ${{ secrets.LASTFM_SECRET }}
+          LISTEN_TOGETHER_SERVER: ${{ secrets.LISTEN_TOGETHER_SERVER }}
+          ADDON_AUTH_SERVER: ${{ secrets.ADDON_AUTH_SERVER }}
         run: |
           test -n "$DEBUG_KEYSTORE_B64" || { echo 'Missing debug signing key'; exit 1; }
           mkdir -p ~/.android
           echo "$DEBUG_KEYSTORE_B64" | base64 -d > ~/.android/debug.keystore
+          printf 'LASTFM_API_KEY=%s\nLASTFM_SECRET=%s\nLISTEN_TOGETHER_SERVER=%s\nADDON_AUTH_SERVER=%s\n' "$LASTFM_API_KEY" "$LASTFM_SECRET" "$LISTEN_TOGETHER_SERVER" "$ADDON_AUTH_SERVER" > local.properties
       - name: Build APK
         run: |
           chmod +x gradlew
@@ -44,4 +49,4 @@ jobs:
           for f in app/build/outputs/apk/dev/debug/*.apk; do
             cp "$f" "out/$(basename "$f")"
           done
-          gh release create "custom-$GITHUB_RUN_NUMBER" out/*.apk --title "BitChord personalizado $GITHUB_RUN_NUMBER" --notes 'Cambios de playlists y selección de formato de descarga.'
+          gh release create "custom-$GITHUB_RUN_NUMBER" out/*.apk --target "$(git rev-parse HEAD)" --title "BitChord personalizado $GITHUB_RUN_NUMBER" --notes 'Cambios de playlists y selección de formato de descarga.'
