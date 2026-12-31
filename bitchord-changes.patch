@@ -1296,6 +1296,21 @@ index accfcd479f378ef2975f538f7613db5aad12c4ae..67dd155efc5394546811d7dede44e640
      <string name="delete_playlist_confirmation">Delete “%1$s”? Tap again to confirm.</string>
      <string name="delete_download_confirmation">Remove “%1$s” from this device? Tap again to confirm.</string>
      <string name="running">Running</string>
+diff --git a/build.gradle.kts b/build.gradle.kts
+index 0f953250ef10ed5436b6cc265fa295e0182105d5..ceed03002b6767a74f1a1a2b6304d799d58f83fe 100644
+--- a/build.gradle.kts
++++ b/build.gradle.kts
+@@ -41,8 +41,8 @@ buildscript {
+  * No "v" in the name — the in-app updater reads it as a number; the "v" is the
+  * release tag's alone.
+  */
+-extra["bitchordVersionCode"] = 48
+-extra["bitchordVersionName"] = "1.12"
++extra["bitchordVersionCode"] = 49
++extra["bitchordVersionName"] = "1.12.1"
+ 
+ /*
+  * Bump this by hand before cutting each sideloaded test build ("beta2",
 diff --git a/shared/src/commonMain/kotlin/com/music/bitchord/data/model/Models.kt b/shared/src/commonMain/kotlin/com/music/bitchord/data/model/Models.kt
 index b0b64898004a887452a5ee940abe74f4b489e7c4..889920b223fe2d00408b5df8fa47cfd6845345fa 100644
 --- a/shared/src/commonMain/kotlin/com/music/bitchord/data/model/Models.kt
