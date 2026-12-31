@@ -132,6 +132,8 @@ object Downloads {
 
     /** videoId to the uri of the file saved for it. */
     val saved: StateFlow<Map<String, String>> = _saved.asStateFlow()
+    private val _filesChanged = MutableStateFlow(0L)
+    val filesChanged: StateFlow<Long> = _filesChanged.asStateFlow()
 
     private val _savedMetadata = MutableStateFlow<Map<String, SavedSongMetadata>>(emptyMap())
 
@@ -302,23 +304,23 @@ object Downloads {
      *   one of many. Carried no further than [DownloadSession], which is the
      *   only thing that has to say *why* forty tracks are in the queue.
      */
-    fun enqueue(context: Context, song: Song, from: String? = null) {
+    fun enqueue(context: Context, song: Song, from: String? = null, encoding: DownloadEncoding? = null) {
         // Returns before anything is decided, so a tap can never wait on the
         // disk. Everything that decides is below, on [enqueueScope]; the queue
         // itself is still mutated under [lock], so two fast taps for one track
         // still resolve to one download.
         val app = context.applicationContext
-        enqueueScope.launch { enqueueNow(app, song, from) }
+        enqueueScope.launch { enqueueNow(app, song, from, encoding) }
     }
 
-    private fun enqueueNow(app: Context, song: Song, from: String?) {
+    private fun enqueueNow(app: Context, song: Song, from: String?, encoding: DownloadEncoding?) {
         val id = song.videoId
         // A track already on disk is never re-queued: re-tapping Download is a
         // no-op, not a second file with a second format or a second row.
         if (alreadyDownloaded(_saved.value, id) { DownloadStore.exists(app, it.toUri()) }) return
         // A copy straight out of the song cache spends no data, so the Wi-Fi
         // rule has nothing to say about it.
-        if (!AppSettings.downloadsAllowedNow && !servableFromCache(id)) {
+        if (!AppSettings.downloadsAllowedNow && !servableFromCache(id, encoding)) {
             // Distinct from the duplicate-tap no-op below: nothing is in flight
             // here to leave alone, and a refusal nobody is told about reads as a
             // dead button. A download already queued or running started on a
@@ -335,7 +337,7 @@ object Downloads {
             pending[id] = song
             // Persist before scheduling. A process death between these two
             // operations leaves recoverable work, never an invisible queued row.
-            pendingJobs[id] = PendingDownload.from(song, from)
+            pendingJobs[id] = PendingDownload.from(song, from, encoding = encoding)
             persistPendingLocked()
         }
         _active.update { it + (id to DownloadState.Queued) }
@@ -387,8 +389,13 @@ object Downloads {
      * it whole — a download that needs no network at all. Reads the cache's
      * index and the first bytes of one file.
      */
-    fun servableFromCache(videoId: String): Boolean =
-        videoId in fromCache && AudioCache.completeCopyOf(videoId)?.let(::cachedRoute) != null
+    fun servableFromCache(videoId: String, selectedEncoding: DownloadEncoding? = null): Boolean {
+        val encoding = selectedEncoding ?: DownloadEncoding.FLAC.takeIf { AppSettings.downloadQuality.value.keepsLossless }
+        if (videoId !in fromCache) return false
+        val copy = AudioCache.completeCopyOf(videoId) ?: return false
+        return (encoding == null || encoding == DownloadEncoding.FLAC && copy.extension == "flac") &&
+            cachedRoute(copy) != null
+    }
 
     /**
      * Drop [videoId] from the queue, or stop it if it is one of the ones
@@ -553,7 +560,26 @@ object Downloads {
     suspend fun delete(context: Context, videoId: String): Boolean = withContext(Dispatchers.IO) {
         val uri = _saved.value[videoId]?.toUri() ?: return@withContext false
         val deleted = DownloadStore.delete(context, uri)
-        forget(videoId)
+        if (deleted) forgetDeletedUri(uri.toString())
+        deleted
+    }
+
+    /** Remove all aliases for a file after the file has actually been deleted. */
+    fun forgetDeletedUri(uri: String) {
+        val ids = _saved.value.filterValues { it == uri }.keys
+        if (ids.isNotEmpty()) record(saved = { it - ids }, meta = { it - ids })
+        com.music.bitchord.data.LocalMediaRepository.invalidateLocalMusic()
+        _filesChanged.update { it + 1 }
+    }
+
+    /** Delete a local file, allowing MediaStore to request user consent when needed. */
+    suspend fun deleteLocalFile(context: Context, uri: Uri): Boolean = withContext(Dispatchers.IO) {
+        val deleted = if (uri.scheme == "content" && uri.authority == "media") {
+            context.contentResolver.delete(uri, null, null) > 0
+        } else {
+            DownloadStore.delete(context, uri)
+        }
+        if (deleted) forgetDeletedUri(uri.toString())
         deleted
     }
 
@@ -1185,7 +1211,9 @@ object Downloads {
         DownloadSession.running(id, 0f)
 
         try {
-            val plan = prepare(context, song)
+            val encoding = synchronized(lock) { pendingJobs[id]?.encoding }
+                ?.let { name -> DownloadEncoding.entries.firstOrNull { it.name == name } }
+            val plan = prepare(context, song, encoding)
             // The manager is showing the row that was tapped, which for a music
             // video is the wrong title and the wrong cover for the file actually
             // being written. Corrected here rather than left to disagree with
@@ -1222,7 +1250,7 @@ object Downloads {
      * running for a track that is still queued — or for one that gets cancelled
      * before its turn — and a preparation is not a download.
      */
-    internal suspend fun prepare(context: Context, song: Song): Prepared = withContext(Dispatchers.IO) {
+    internal suspend fun prepare(context: Context, song: Song, selectedEncoding: DownloadEncoding? = null): Prepared = withContext(Dispatchers.IO) {
         // Downloads preserve the exact item the listener picked. Catalogue
         // matching is a manual playback action and must not silently change a
         // download or its filename.
@@ -1232,7 +1260,12 @@ object Downloads {
         // which rung they are fetching, and re-reading the setting per call
         // would let a change made mid-download splice two renditions into
         // one file.
-        val quality = AppSettings.downloadQuality.value
+        val quality = when (selectedEncoding) {
+            DownloadEncoding.FLAC -> DownloadQuality.LOSSLESS
+            DownloadEncoding.AAC, DownloadEncoding.OPUS -> DownloadQuality.HIGH
+            null -> AppSettings.downloadQuality.value
+        }
+        val encoding = selectedEncoding ?: DownloadEncoding.FLAC.takeIf { quality.keepsLossless }
 
         // Asked before the lookup rather than after it, unlike the check on the
         // route's own filename below. A file already sitting in Music under a
@@ -1247,7 +1280,7 @@ object Downloads {
         // Asked on every rung, not just Lossless: High keeps an addon's FLAC
         // when nothing lossy beats YouTube (see [SourceResolver.forDownload]),
         // and a FLAC already on disk is the song whatever the setting.
-        LOSSLESS_EXTENSIONS.firstNotNullOfOrNull { extension ->
+        (if (encoding == DownloadEncoding.FLAC) listOf("flac") else if (encoding == null) LOSSLESS_EXTENSIONS else emptyList()).firstNotNullOfOrNull { extension ->
             DownloadStore.existing(context, DownloadStore.fileNameFor(track, extension))
         }?.takeIf { uri -> isOwnedDownload(song.videoId, uri.toString(), _saved.value) }?.let { uri ->
             return@withContext Prepared(song.videoId, track, route = null, alreadyAt = uri)
@@ -1256,16 +1289,18 @@ object Downloads {
         // Asked for from the Cached songs folder: the copy already on disk is
         // the answer, if it is whole. See [fromCache].
         if (fromCache.remove(song.videoId)) {
-            AudioCache.completeCopyOf(song.videoId)?.let(::cachedRoute)?.let { route ->
+            AudioCache.completeCopyOf(song.videoId)
+                ?.takeIf { encoding == null || encoding == DownloadEncoding.FLAC && it.extension == "flac" }
+                ?.let(::cachedRoute)?.let { route ->
                 Log.d(TAG, "downloading ${song.videoId} from the song cache as .${route.extension}")
                 return@withContext Prepared(song.videoId, track, route = route, alreadyAt = null)
             }
         }
-        DownloadTestRoute.routeFor(context, track)?.let { route ->
+        (if (encoding == null) DownloadTestRoute.routeFor(context, track) else null)?.let { route ->
             return@withContext Prepared(song.videoId, track, route = route, alreadyAt = null)
         }
         val route = try {
-            routeFor(context, track, quality)
+            routeFor(context, track, quality, encoding)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -1274,7 +1309,10 @@ object Downloads {
             // unless Lossless was requested, where an AAC cache copy would
             // silently undo the promise made by [routeFor].
             AudioCache.completeCopyOf(song.videoId)
-                ?.takeIf { !quality.keepsLossless || it.extension in LOSSLESS_EXTENSIONS }
+                ?.takeIf {
+                    encoding == DownloadEncoding.FLAC && it.extension == "flac" ||
+                        encoding == null && !quality.keepsLossless
+                }
                 ?.let(::cachedRoute)
                 ?.also { Log.w(TAG, "${song.videoId} could not be fetched (${e.message}); saving the cached copy") }
                 ?: throw e
@@ -1504,31 +1542,44 @@ object Downloads {
      *   than to the middle of this one. [Downloader.fetch] resolves again after
      *   a mid-download refusal and has to ask for the same rung it started on.
      */
-    private suspend fun routeFor(context: Context, track: Song, quality: DownloadQuality): Route {
+    private suspend fun routeFor(context: Context, track: Song, quality: DownloadQuality, encoding: DownloadEncoding?): Route {
         val row = SourceRegistry.parseTrackKey(track.videoId)
         val fromRow = row?.let { (configId, trackId) -> fromRow(track, configId, trackId, quality) }
-        if (fromRow != null && (!quality.keepsLossless || fromRow.stream.format.isLossless == true)) {
+        if (fromRow != null && fromRow.matches(encoding) &&
+            (!quality.keepsLossless || fromRow.stream.format.isLossless == true)) {
             sourceRoute(context, track, fromRow)?.let { return it }
         }
-        val matched = fromSources(track, quality)
+        val matched = fromSources(track, quality, encoding)
         if (matched != null && (!quality.keepsLossless || matched.stream.format.isLossless == true)) {
             sourceRoute(context, track, matched)?.let { return it }
         }
         // Lossless means the file itself must be lossless. A YouTube fallback
         // (or a high bitrate AAC from an addon) would quietly contradict the
         // quality the user selected, so leave the row failed with a clear reason.
-        if (quality.keepsLossless) {
+        if (quality.keepsLossless || encoding == DownloadEncoding.FLAC) {
             error(context.getString(R.string.download_flac_not_found))
         }
         if (row != null) {
+            if (encoding != null) error(context.getString(R.string.download_format_not_found, encoding.name))
             val name = SourceRegistry.config(row.first)?.displayName ?: "its source"
             error("Couldn't download this song from $name — check that it's still connected")
         }
         // MediaStore.Audio refuses audio/webm on affected Android versions.
         // Keep Opus for app-private downloads, but pin exported downloads to
         // AAC-in-MP4 for both the initial resolve and any mid-transfer retry.
-        val requireM4a = AppSettings.exportDownloads.value
+        val requireM4a = when (encoding) {
+            DownloadEncoding.AAC -> true
+            DownloadEncoding.OPUS -> false
+            else -> AppSettings.exportDownloads.value
+        }
+        if (encoding == DownloadEncoding.OPUS && AppSettings.exportDownloads.value) {
+            error(context.getString(R.string.download_opus_export_unavailable))
+        }
         val stream = StreamResolver.resolveForDownload(track.videoId, quality.maxKbps, requireM4a)
+        if (encoding == DownloadEncoding.OPUS && stream.downloadExtension != "webm" ||
+            encoding == DownloadEncoding.AAC && stream.downloadExtension != "m4a") {
+            error(context.getString(R.string.download_format_not_found, encoding?.name.orEmpty()))
+        }
         return Route(
             extension = stream.downloadExtension,
             mimeType = stream.downloadMimeType,
@@ -1549,6 +1600,20 @@ object Downloads {
      * existed, and what the reference addon's extensionless HLS still did.
      */
     private class Kept(val stream: SourceStream, val probe: Downloader.Probe)
+
+    private fun Kept.matches(encoding: DownloadEncoding?): Boolean {
+        if (encoding == null) return true
+        if (!encoding.accepts(stream.format.codec)) return false
+        return when (val p = probe) {
+            is Downloader.Probe.File -> when (encoding) {
+                DownloadEncoding.FLAC -> p.container == Downloader.Container.FLAC
+                DownloadEncoding.AAC -> p.container == Downloader.Container.MP4 || p.container == Downloader.Container.ADTS
+                DownloadEncoding.OPUS -> p.container == Downloader.Container.WEBM || p.container == Downloader.Container.OGG
+            }
+            is Downloader.Probe.Manifest -> encoding == DownloadEncoding.FLAC &&
+                DownloadStore.storable(stream.format.codec)?.extension == "flac"
+        }
+    }
 
     /** How to write [kept], or null when it can't be filed where downloads go. */
     private fun sourceRoute(context: Context, track: Song, kept: Kept): Route? {
@@ -1653,7 +1718,7 @@ object Downloads {
      *   spend searching cannot be a window in which the setting changes and the
      *   two halves of one decision disagree.
      */
-    private suspend fun fromSources(track: Song, quality: DownloadQuality): Kept? {
+    private suspend fun fromSources(track: Song, quality: DownloadQuality, encoding: DownloadEncoding?): Kept? {
         val target = TrackMatcher.targetOf(track)
         val probes = java.util.concurrent.ConcurrentHashMap<String, Downloader.Probe>()
         // The resolver keeps to [SOURCE_LOOKUP_MS] on its own. This outer bound
@@ -1668,6 +1733,7 @@ object Downloads {
                     SourceResolver.requestForDownload(quality),
                     keep = { candidate ->
                         keepable(candidate, target.durationSec)
+                            ?.takeIf { it.matches(encoding) }
                             ?.also { probes[it.stream.url] = it.probe }
                             ?.stream
                     },

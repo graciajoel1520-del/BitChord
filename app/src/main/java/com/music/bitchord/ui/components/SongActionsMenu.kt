@@ -7,6 +7,14 @@ import androidx.compose.ui.layout.ContentScale
 import com.music.bitchord.R
 
 import android.net.Uri
+import android.app.Activity
+import android.app.RecoverableSecurityException
+import android.os.Build
+import android.provider.MediaStore
+import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.IntentSenderRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
@@ -24,6 +32,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -69,12 +79,15 @@ import com.music.bitchord.data.model.openableArtists
 import com.music.bitchord.data.webdav.WebDavUploads
 import com.music.bitchord.download.DownloadState
 import com.music.bitchord.download.Downloads
+import com.music.bitchord.download.DownloadStore
 import com.music.bitchord.playback.SleepTimer
 import com.music.bitchord.data.settings.AppSettings
 import com.music.bitchord.ui.components.thumbnailBorder
 import com.music.bitchord.ui.theme.ArtworkPalette
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.util.Locale
 
 /**
@@ -111,6 +124,7 @@ fun SongActionsMenu(
     onAddToQueue: () -> Unit,
     onStartRadio: () -> Unit,
     onDownload: () -> Unit,
+    onChooseDownloadFormat: (() -> Unit)? = null,
     /**
      * Copies this track to the WebDAV server. Null hides the row — the caller
      * passes one only for a readable device file while a server is
@@ -352,7 +366,7 @@ fun SongActionsMenu(
                 onClick = onAddToQueue,
             )
         }
-        DownloadRow(song, palette, isOffline, onDownload)
+        DownloadRow(song, palette, isOffline, onDownload, onChooseDownloadFormat)
         onRemoveFromCache?.let {
             ActionRow(
                 icon = SfIcons.Trash,
@@ -492,11 +506,15 @@ private fun neutralMenuPalette(): ArtworkPalette {
  * arrangement the sleep timer row already uses.
  */
 @Composable
-private fun DownloadRow(song: Song, palette: ArtworkPalette, isOffline: Boolean, onDownload: () -> Unit) {
+private fun DownloadRow(
+    song: Song, palette: ArtworkPalette, isOffline: Boolean, onDownload: () -> Unit,
+    onChooseDownloadFormat: (() -> Unit)?,
+) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val active by Downloads.active.collectAsStateWithLifecycle()
     val saved by Downloads.saved.collectAsStateWithLifecycle()
+    val filesChanged by Downloads.filesChanged.collectAsStateWithLifecycle()
 
     // The record is a claim about a folder the user manages themselves, so it
     // is checked against the disk rather than trusted — re-checked whenever the
@@ -507,9 +525,86 @@ private fun DownloadRow(song: Song, palette: ArtworkPalette, isOffline: Boolean,
     // flicker: a finished download clears the running state and writes the
     // record in the same breath, and starting pessimistic would show "Download"
     // again for as long as the check off the main thread takes.
-    val recorded = saved[song.videoId]
-    val file by produceState(recorded?.let(Uri::parse), song.videoId, recorded) {
-        value = Downloads.savedUri(context, song.videoId)
+    // A playlist row may use the device URI as its identity. Find the
+    // download by either identity, and also support files in Local Music.
+    val localUri = song.localUri ?: song.videoId.takeIf {
+        it.startsWith("content://") || it.startsWith("file://")
+    }
+    val recordedId = saved[song.videoId]?.let { song.videoId }
+        ?: localUri?.let { uri -> saved.entries.firstOrNull { it.value == uri }?.key }
+    val recorded = recordedId?.let(saved::get)
+    val file by produceState<Uri?>(null, song.videoId, localUri, recordedId, recorded, filesChanged) {
+        value = if (recordedId != null) {
+            Downloads.savedUri(context, recordedId)
+        } else {
+            withContext(Dispatchers.IO) {
+                localUri?.let(Uri::parse)?.takeIf { DownloadStore.exists(context, it) }
+            }
+        }
+    }
+    var confirmingDelete by remember(song.videoId) { mutableStateOf(false) }
+    var pendingUri by remember(song.videoId) { mutableStateOf<Uri?>(null) }
+    var retryAfterConsent by remember(song.videoId) { mutableStateOf(false) }
+    fun reportDelete(deleted: Boolean) {
+        Toast.makeText(
+            context,
+            if (deleted) R.string.download_deleted else R.string.download_delete_failed,
+            Toast.LENGTH_SHORT,
+        ).show()
+    }
+    val deleteRequest = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { result ->
+        val uri = pendingUri
+        val retry = retryAfterConsent
+        if (result.resultCode == Activity.RESULT_OK && uri != null) {
+            scope.launch {
+                val deleted = if (retry) {
+                    runCatching { Downloads.deleteLocalFile(context, uri) }.getOrDefault(false)
+                } else {
+                    Downloads.forgetDeletedUri(uri.toString())
+                    true
+                }
+                reportDelete(deleted)
+            }
+        }
+        pendingUri = null
+        retryAfterConsent = false
+    }
+    if (confirmingDelete && file != null) {
+        val uri = file!!
+        AlertDialog(
+            onDismissRequest = { confirmingDelete = false },
+            title = { Text(stringResource(R.string.delete_download)) },
+            text = { Text(stringResource(R.string.delete_download_keeps_playlist)) },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmingDelete = false
+                    scope.launch {
+                        val result = runCatching { Downloads.deleteLocalFile(context, uri) }
+                        val failure = result.exceptionOrNull()
+                        if (failure is SecurityException && uri.scheme == "content" && uri.authority == "media") {
+                            val request = runCatching {
+                                when {
+                                    Build.VERSION.SDK_INT >= Build.VERSION_CODES.R -> {
+                                        retryAfterConsent = false
+                                        MediaStore.createDeleteRequest(context.contentResolver, listOf(uri)).intentSender
+                                    }
+                                    Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && failure is RecoverableSecurityException -> {
+                                        retryAfterConsent = true
+                                        failure.userAction.actionIntent.intentSender
+                                    }
+                                    else -> null
+                                }
+                            }.getOrNull()
+                            if (request != null) {
+                                pendingUri = uri
+                                deleteRequest.launch(IntentSenderRequest.Builder(request).build())
+                            } else reportDelete(false)
+                        } else reportDelete(result.getOrDefault(false))
+                    }
+                }) { Text(stringResource(R.string.delete_download)) }
+            },
+            dismissButton = { TextButton(onClick = { confirmingDelete = false }) { Text(stringResource(R.string.cancel)) } },
+        )
     }
 
     // A failure is worth stating once. Leaving it set would have the row still
@@ -536,16 +631,19 @@ private fun DownloadRow(song: Song, palette: ArtworkPalette, isOffline: Boolean,
             accent = palette.accent,
         ) { Downloads.cancel(song.videoId) }
 
-        is DownloadState.Failed -> ActionRow(
-            icon = SfIcons.ErrorOutline,
-            label = state.reason,
-            value = stringResource(R.string.retry),
-            // Not the artwork's colour: a failure has to stay legible as a
-            // failure whatever the sleeve happens to be tinted.
-            tint = MaterialTheme.colorScheme.error,
-            accent = MaterialTheme.colorScheme.error,
-            onClick = onDownload,
-        )
+        is DownloadState.Failed -> {
+            ActionRow(
+                icon = SfIcons.ErrorOutline,
+                label = state.reason,
+                value = stringResource(R.string.retry),
+                tint = MaterialTheme.colorScheme.error,
+                accent = MaterialTheme.colorScheme.error,
+                onClick = onDownload,
+            )
+            onChooseDownloadFormat?.let {
+                ActionRow(SfIcons.Download, stringResource(R.string.choose_download_format), onClick = it)
+            }
+        }
 
         null -> if (file != null) {
             ActionRow(
@@ -556,7 +654,7 @@ private fun DownloadRow(song: Song, palette: ArtworkPalette, isOffline: Boolean,
                 value = stringResource(R.string.saved_to_downloads),
                 tint = palette.accent,
                 accent = palette.accent,
-            ) { scope.launch { Downloads.delete(context, song.videoId) } }
+            ) { confirmingDelete = true }
         } else if (!isOffline) {
             ActionRow(
                 icon = SfIcons.Download,
@@ -564,6 +662,14 @@ private fun DownloadRow(song: Song, palette: ArtworkPalette, isOffline: Boolean,
                 accent = palette.accent,
                 onClick = onDownload,
             )
+            onChooseDownloadFormat?.let {
+                ActionRow(
+                    icon = SfIcons.Download,
+                    label = stringResource(R.string.choose_download_format),
+                    accent = palette.accent,
+                    onClick = it,
+                )
+            }
         }
     }
 }

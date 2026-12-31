@@ -600,7 +600,7 @@ private fun SongRowContent(
             }
         }
         if (downloadedTint != null) {
-            DownloadedBadge(song.videoId, downloadedTint, isLocal = song.localUri != null)
+            DownloadedBadge(song.videoId, downloadedTint, isLocal = song.localUri != null && !song.localFileMissing)
         }
         if (selected) {
             Spacer(Modifier.width(8.dp))

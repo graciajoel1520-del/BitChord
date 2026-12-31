@@ -66,6 +66,14 @@ object LocalPlaylistStore {
                         albumId = sObj.optString("albumId", null).takeIf { !it.isNullOrBlank() && it != "null" },
                         albumName = sObj.optString("albumName", null).takeIf { !it.isNullOrBlank() && it != "null" },
                         isVideo = sObj.optBoolean("isVideo", false),
+                        isVideoOrigin = sObj.optBoolean("isVideoOrigin", sObj.optBoolean("isVideo", false)),
+                        isPodcast = sObj.optBoolean("isPodcast", false),
+                        sourceQuality = sObj.optString("sourceQuality", null)
+                            .takeIf { !it.isNullOrBlank() && it != "null" },
+                        sourceHiRes = sObj.optBoolean("sourceHiRes", false),
+                        isExplicit = if (sObj.isNull("isExplicit")) null else sObj.optBoolean("isExplicit"),
+                        downloadFormat = sObj.optString("downloadFormat", null)
+                            .takeIf { !it.isNullOrBlank() && it != "null" },
                         // Older saved lists could contain a local file's URI
                         // as its videoId without persisting localUri separately.
                         localUri = sObj.optString("localUri", null)
@@ -182,6 +190,12 @@ object LocalPlaylistStore {
                     sObj.put("albumId", song.albumId)
                     sObj.put("albumName", song.albumName)
                     sObj.put("isVideo", song.isVideo)
+                    sObj.put("isVideoOrigin", song.isVideoOrigin)
+                    sObj.put("isPodcast", song.isPodcast)
+                    sObj.putOpt("sourceQuality", song.sourceQuality)
+                    sObj.put("sourceHiRes", song.sourceHiRes)
+                    song.isExplicit?.let { sObj.put("isExplicit", it) }
+                    sObj.putOpt("downloadFormat", song.downloadFormat)
                     sObj.put("localUri", song.localUri)
                     sObj.put("localPath", song.localPath)
                     sObj.put("localDateAddedSeconds", song.localDateAddedSeconds)

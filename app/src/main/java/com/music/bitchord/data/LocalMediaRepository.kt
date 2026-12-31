@@ -42,6 +42,10 @@ object LocalMediaRepository {
     private val localMusicMutex = Mutex()
     @Volatile private var localMusicSnapshot: LocalMusicSnapshot? = null
 
+    fun invalidateLocalMusic() {
+        localMusicSnapshot = null
+    }
+
     // `mp4` only ever reaches this list as an audio row — MediaStore files a
     // video .mp4 under Video, not Audio — so it is the audio-only MP4s Dolby
     // and Apple music downloads come as (AC-4, E-AC-3, ALAC). `dsf`/`dff` are

@@ -40,6 +40,7 @@ internal data class PendingDownload(
      * journal written before this field still decodes.
      */
     val isExplicit: Boolean? = null,
+    val encoding: String? = null,
 ) {
     fun toSong(): Song = Song(
         videoId = videoId,
@@ -56,7 +57,7 @@ internal data class PendingDownload(
     )
 
     companion object {
-        fun from(song: Song, from: String?, enqueuedAt: Long = System.currentTimeMillis()) = PendingDownload(
+        fun from(song: Song, from: String?, enqueuedAt: Long = System.currentTimeMillis(), encoding: DownloadEncoding? = null) = PendingDownload(
             videoId = song.videoId,
             title = song.title,
             artist = song.artist,
@@ -70,6 +71,7 @@ internal data class PendingDownload(
             from = from,
             enqueuedAt = enqueuedAt,
             isExplicit = song.isExplicit,
+            encoding = encoding?.name,
         )
     }
 }

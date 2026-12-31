@@ -301,8 +301,12 @@
     <string name="animated_cover_art_subtitle">Reproduce el video en bucle que incluyen algunos lanzamientos</string>
     <string name="dont_repeat_songs_subtitle">La reproducción automática no sugerirá una canción ya reproducida o sugerida en esta sesión</string>
     <string name="download_quality_subtitle">%1$s por pista, sin importar la conexión</string>
-    <string name="download_lossless_only_detail">Solo FLAC o ALAC; omite canciones sin una fuente sin pérdida</string>
-    <string name="download_flac_not_found">No se encontró FLAC o ALAC en los addons activados. No se descargó esta canción.</string>
+    <string name="download_lossless_only_detail">Solo FLAC; omite canciones sin una fuente FLAC</string>
+    <string name="download_flac_not_found">No se encontró FLAC en los addons activados. No se descargó esta canción.</string>
+    <string name="choose_download_format">Elegir formato de descarga</string>
+    <string name="download_format_hint">Elige el formato para esta descarga. La disponibilidad depende del origen. El audio se guarda en su formato original.</string>
+    <string name="download_format_not_found">%1$s no está disponible para esta canción. Elige otro formato.</string>
+    <string name="download_opus_export_unavailable">Opus en WebM no se puede exportar a la carpeta Música. Desactiva la exportación o elige AAC.</string>
     <string name="filter_non_music_audio">Filtrar audios que no son música</string>
     <string name="filter_non_music_audio_subtitle">Oculta clips de menos de 30 segundos, archivos WAV, notas de voz, grabaciones y sonidos del sistema</string>
     <string name="performance">Rendimiento</string>
@@ -708,6 +712,9 @@
     <string name="downloading">Descargando</string>
     <string name="delete_playlist">Eliminar playlist</string>
     <string name="delete_download">Eliminar descarga</string>
+    <string name="delete_download_keeps_playlist">Se eliminará el archivo de audio de este dispositivo. La canción seguirá en la playlist.</string>
+    <string name="download_deleted">Archivo de audio eliminado</string>
+    <string name="download_delete_failed">No se pudo eliminar el archivo de audio</string>
     <string name="delete_playlist_confirmation">¿Eliminar “%1$s”? Toca de nuevo para confirmar.</string>
     <string name="delete_download_confirmation">¿Quitar “%1$s” de este dispositivo? Toca de nuevo para confirmar.</string>
     <string name="running">Activo</string>

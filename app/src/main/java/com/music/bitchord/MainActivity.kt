@@ -253,6 +253,8 @@ import com.music.bitchord.playback.revertToOriginal
 import com.music.bitchord.playback.swapToVersion
 import com.music.bitchord.playback.smart.VersionAudioAligner
 import com.music.bitchord.download.DownloadSession
+import com.music.bitchord.download.DownloadEncoding
+import com.music.bitchord.ui.components.DownloadFormatDialog
 import com.music.bitchord.download.DownloadStore
 import com.music.bitchord.download.MediaTagger
 import com.music.bitchord.download.DownloadTarget
@@ -1101,6 +1103,11 @@ private fun BitChordApp(
     // stale counts and a missing row in three places rather than one. So it is
     // taken again whenever the record of what's on disk changes.
     val savedDownloads by Downloads.saved.collectAsStateWithLifecycle()
+    val downloadFilesChanged by Downloads.filesChanged.collectAsStateWithLifecycle()
+    LaunchedEffect(downloadFilesChanged) {
+        if (downloadFilesChanged == 0L) return@LaunchedEffect
+        topDetail?.browseId?.takeIf { it.startsWith("local:") }?.let(viewModel::reloadLocalDetail)
+    }
     val localMusicFolderUri by AppSettings.localMusicFolderUri.collectAsStateWithLifecycle()
     val filterNonMusicAudio by AppSettings.filterNonMusicAudio.collectAsStateWithLifecycle()
     val webdavUrl by AppSettings.webdavUrl.collectAsStateWithLifecycle()
@@ -1138,6 +1145,19 @@ private fun BitChordApp(
                     R.plurals.song_count_plural,
                     playlist.songs.size,
                     playlist.songs.size,
+                ),
+                thumbnailUrl = playlist.songs.firstNotNullOfOrNull { it.thumbnailUrl },
+                browseIdOverride = playlist.browseId,
+            )
+        }
+    }
+    val offlinePlaylistChoices = remember(offlinePlaylists, context) {
+        offlinePlaylists.filterNot { it.isLiked }.map { playlist ->
+            UserPlaylist(
+                playlistId = playlist.id,
+                title = playlist.title,
+                subtitle = context.resources.getQuantityString(
+                    R.plurals.song_count_plural, playlist.songs.size, playlist.songs.size,
                 ),
                 thumbnailUrl = playlist.songs.firstNotNullOfOrNull { it.thumbnailUrl },
                 browseIdOverride = playlist.browseId,
@@ -1255,8 +1275,15 @@ private fun BitChordApp(
         if (target == null) {
             false
         } else {
+            val offline = OfflinePlaylists.get(target.browseId)
             val local = com.music.bitchord.data.spotify.LocalPlaylistStore.getPlaylist(target.browseId)
-            if (local != null) {
+            if (offline != null) {
+                val result = OfflinePlaylists.add(listOf(offline.id), listOf(song))
+                viewModel.reloadLocalDetail(target.browseId)
+                showQueueNotice(context.getString(
+                    if (result.added > 0) R.string.song_added_to_playlist else R.string.song_already_in_playlist,
+                ))
+            } else if (local != null) {
                 val alreadyThere = local.songs.any { it.videoId == song.videoId }
                 if (!alreadyThere) {
                     com.music.bitchord.data.spotify.LocalPlaylistStore.addSong(target.browseId, song)
@@ -1288,13 +1315,24 @@ private fun BitChordApp(
         navigator.clear()
         viewModel.closeMoodGenre()
         viewModel.clearDetail()
-        if (!target.browseId.startsWith("local:")) {
-            viewModel.setSearchSource(SearchSource.YOUTUBE)
-        }
+        viewModel.setSearchSource(SearchSource.YOUTUBE)
         selectedTab = TAB_SEARCH
         viewModel.onQueryChange("")
         searchFocusRequested = true
         showQueueNotice(context.getString(R.string.search_to_add_songs, target.title))
+    }
+    val finishPlaylistAdd: () -> Unit = {
+        val target = addingSongsToPlaylist
+        addingSongsToPlaylist = null
+        if (target != null) {
+            viewModel.openDetail(
+                browseId = target.browseId,
+                title = target.title,
+                subtitle = target.subtitle,
+                thumbnailUrl = target.thumbnailUrl,
+                type = BrowseType.PLAYLIST,
+            )
+        }
     }
     LaunchedEffect(queueNotice?.id) {
         val shown = queueNotice ?: return@LaunchedEffect
@@ -2432,6 +2470,9 @@ private fun BitChordApp(
     // only asked for from API 33. So the branches below are mutually exclusive
     // by SDK level, and nothing here can stack two dialogs on each other.
     var downloadPending by remember { mutableStateOf<List<Song>>(emptyList()) }
+    var downloadPendingEncoding by remember { mutableStateOf<DownloadEncoding?>(null) }
+    var formatDownloadSongs by remember { mutableStateOf<List<Song>?>(null) }
+    var formatDownloadFrom by remember { mutableStateOf<DownloadTarget?>(null) }
     /**
      * What the pending batch was asked for as, held alongside it for the same
      * reason: the storage-permission dialog is a round trip through another
@@ -2447,12 +2488,14 @@ private fun BitChordApp(
     ) { granted ->
         val songs = downloadPending
         val from = downloadPendingFrom
+        val encoding = downloadPendingEncoding
         downloadPending = emptyList()
         downloadPendingFrom = null
+        downloadPendingEncoding = null
         when {
             songs.isEmpty() -> Unit
             granted -> {
-                songs.forEach { Downloads.enqueue(context, it, from?.title) }
+                songs.forEach { Downloads.enqueue(context, it, from?.title, encoding) }
                 if (from != null) Downloads.markRequested(from.id, songs.map { it.videoId })
             }
             // The one case where refusing is fatal: below API 29 there is no
@@ -2519,7 +2562,7 @@ private fun BitChordApp(
     // it decomposed into — see [Downloads.rememberCollection]. Null for a single
     // track, which is not a release however many of them are asked for one at a
     // time.
-    val startDownload: (List<Song>, DownloadTarget?) -> Unit = { requested, from ->
+    val startDownloadWithFormat: (List<Song>, DownloadTarget?, DownloadEncoding?) -> Unit = { requested, from, encoding ->
         val saved = Downloads.saved.value
         // Already on disk, and already queued or running: neither needs asking
         // again. What's left is what a tap on "Download" actually means.
@@ -2558,7 +2601,7 @@ private fun BitChordApp(
         // refuse a batch that has one — [Downloads.enqueue] still refuses the
         // tracks in it that would need the network.
         val blocked = songs.isNotEmpty() && !AppSettings.downloadsAllowedNow &&
-            songs.none { Downloads.servableFromCache(it.videoId) }
+            songs.none { Downloads.servableFromCache(it.videoId, encoding) }
         if (songs.isNotEmpty() && !blocked) {
             val needsStorage = AppSettings.exportDownloads.value && DownloadStore.needsLegacyPermission() &&
                 ContextCompat.checkSelfPermission(
@@ -2581,16 +2624,17 @@ private fun BitChordApp(
             if (needsStorage) {
                 downloadPending = songs
                 downloadPendingFrom = from
+                downloadPendingEncoding = encoding
                 storagePermission.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
             } else {
-                songs.forEach { Downloads.enqueue(context, it, from?.title) }
+                songs.forEach { Downloads.enqueue(context, it, from?.title, encoding) }
                 if (from != null) Downloads.markRequested(from.id, songs.map { it.videoId })
             }
             // Said once per addon and reason per session, and only for a batch
             // that will reach the sources at all — a copy out of the song cache
             // never asks them. Without it the addon was passed over in silence
             // and the file simply arrived from JioSaavn or YouTube.
-            if (!songs.all { Downloads.servableFromCache(it.videoId) }) {
+            if (!songs.all { Downloads.servableFromCache(it.videoId, encoding) }) {
                 SourceRegistry.addonsLeftOutOfDownloads()
                     .firstOrNull { (config, why) -> explainedDownloadExclusions.add("${config.id}:$why") }
                     ?.let { (config, why) -> addonLeftOutOfDownload = config.displayName to why }
@@ -2637,6 +2681,9 @@ private fun BitChordApp(
                 Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
             }
         }
+    }
+    val startDownload: (List<Song>, DownloadTarget?) -> Unit = { songs, from ->
+        startDownloadWithFormat(songs, from, null)
     }
     // The Cached songs folder's download buttons. The song cache already holds
     // these tracks, so they are saved from its copy — no data spent, no
@@ -3171,7 +3218,9 @@ private fun BitChordApp(
     val canGoBack = navigator.entries.isNotEmpty() || detailStack.isNotEmpty() ||
         selectedMoodGenre != null || selectedTab != TAB_HOME
     val goBack: () -> Unit = {
-        if (!navigator.pop() && !viewModel.closeMoodGenre()) selectedTab = TAB_HOME
+        if (addingSongsToPlaylist != null && selectedTab == TAB_SEARCH && detail == null && route == null) {
+            finishPlaylistAdd()
+        } else if (!navigator.pop() && !viewModel.closeMoodGenre()) selectedTab = TAB_HOME
     }
 
     Box(
@@ -3681,6 +3730,7 @@ private fun BitChordApp(
                                 val reordering = reorderTarget?.takeIf { it.browseId == page.browseId }
                                 val playlistAddTarget = viewModel.editablePlaylist(page.browseId)
                                     ?: localPlaylistChoices.firstOrNull { it.browseId == page.browseId }
+                                    ?: offlinePlaylistChoices.firstOrNull { it.browseId == page.browseId }
                                 DetailScreen(
                                     page = page,
                                     currentSong = player.song,
@@ -3784,9 +3834,14 @@ private fun BitChordApp(
                                                     reorderSaving = true
                                                     val localPlaylist = com.music.bitchord.data.spotify.LocalPlaylistStore
                                                         .getPlaylist(reordering.browseId)
-                                                    if (localPlaylist != null) {
-                                                        com.music.bitchord.data.spotify.LocalPlaylistStore
-                                                            .replaceSongs(reordering.browseId, reordered)
+                                                    if (localPlaylist != null || OfflinePlaylists.get(reordering.browseId) != null) {
+                                                        if (localPlaylist != null) {
+                                                            com.music.bitchord.data.spotify.LocalPlaylistStore
+                                                                .replaceSongs(reordering.browseId, reordered)
+                                                        } else {
+                                                            OfflinePlaylists.replaceSongs(reordering.browseId, reordered)
+                                                        }
+                                                        viewModel.reloadLocalDetail(reordering.browseId)
                                                         reorderSaving = false
                                                         showQueueNotice(context.getString(R.string.playlist_reordered))
                                                         if (reorderTarget == reordering) reorderTarget = null
@@ -4110,7 +4165,10 @@ private fun BitChordApp(
                                     playlistAddTargetLabel = addingSongsToPlaylist?.title?.let {
                                         context.getString(R.string.search_to_add_songs, it)
                                     },
-                                    onCancelPlaylistAdd = { addingSongsToPlaylist = null },
+                                    onAddSongToPlaylist = if (addingSongsToPlaylist != null) {
+                                        { song -> addSongToActivePlaylist(song); Unit }
+                                    } else null,
+                                    onCancelPlaylistAdd = finishPlaylistAdd,
                                 )
                                 TAB_RADIO -> MixesScreen(
                                     title = radioLabel,
@@ -4972,6 +5030,11 @@ private fun BitChordApp(
                         downloadSong(song)
                     }
                 },
+                onChooseDownloadFormat = {
+                    songActions = null
+                    formatDownloadFrom = null
+                    formatDownloadSongs = listOf(song)
+                },
                 // The other direction: a device file going up to the
                 // server. Closed first, unlike a download — progress and
                 // the summary notice live outside the sheet.
@@ -5028,7 +5091,7 @@ private fun BitChordApp(
                         viewModel.removeFromPlaylist(it.browseId, song)
                     }
                 } ?: detail?.browseId
-                    ?.takeIf { !fromPlayer && song.localUri != null && OfflinePlaylists.isOfflinePlaylist(it) }
+                    ?.takeIf { !fromPlayer && OfflinePlaylists.get(it)?.isLiked == false }
                     ?.let { id ->
                         {
                             songActions = null
@@ -5533,6 +5596,18 @@ private fun BitChordApp(
             )
         }
 
+        formatDownloadSongs?.let { songs ->
+            DownloadFormatDialog(
+                onDismiss = { formatDownloadSongs = null; formatDownloadFrom = null },
+                onSelect = { encoding ->
+                    val from = formatDownloadFrom
+                    formatDownloadSongs = null
+                    formatDownloadFrom = null
+                    startDownloadWithFormat(songs, from, encoding)
+                },
+            )
+        }
+
         // ---- Add to playlist / new playlist ----
         // One sheet for both, because they are one decision: the list of
         // playlists with a way to make another. `creatingPlaylist` opens it
@@ -5787,7 +5862,8 @@ private fun BitChordApp(
             // on [remote] alone. The device-folder ids ("local:downloads",
             // "local:all", …) are neither.
             val downloadable = remote ||
-                target.browseId?.startsWith("local:playlist:sp_local_") == true
+                target.browseId?.startsWith("local:playlist:sp_local_") == true ||
+                OfflinePlaylists.isOfflinePlaylist(target.browseId)
             val pinnedPlaylists by AppSettings.pinnedPlaylists.collectAsStateWithLifecycle()
             // Device playlists and directories have nowhere on the Library
             // page to be pinned to that would still mean anything off-device.
@@ -5801,7 +5877,8 @@ private fun BitChordApp(
             // A playlist imported onto this device (signed out, or YouTube
             // refused it) is the user's to rename and delete as well.
             val importEditable = localPlaylists.firstOrNull { it.browseId == target.browseId }
-            val editableForAdding = playlist ?: importEditable?.let { p ->
+            val editableForAdding = playlist ?: offlinePlaylistChoices.firstOrNull { it.browseId == target.browseId }
+                ?: importEditable?.let { p ->
                 UserPlaylist(
                     playlistId = p.id,
                     title = p.title,
@@ -5812,6 +5889,12 @@ private fun BitChordApp(
                     ),
                     thumbnailUrl = p.songs.firstNotNullOfOrNull { it.thumbnailUrl },
                     browseIdOverride = p.browseId,
+                )
+            }
+            val downloadTarget = target.browseId?.takeIf { target.type != BrowseType.ARTIST }?.let { id ->
+                DownloadTarget(
+                    id = id, title = target.title, subtitle = target.subtitle,
+                    thumbnailUrl = target.thumbnailUrl, playlist = target.type == BrowseType.PLAYLIST,
                 )
             }
             BrowseActionsMenu(
@@ -5880,20 +5963,13 @@ private fun BitChordApp(
                 // release's own name and cover, which is exactly what the
                 // record wants.
                 onDownloadAll = act { songs ->
-                    startDownload(
-                        songs,
-                        target.browseId
-                            ?.takeIf { target.type != BrowseType.ARTIST }
-                            ?.let { id ->
-                                DownloadTarget(
-                                    id = id,
-                                    title = target.title,
-                                    subtitle = target.subtitle,
-                                    thumbnailUrl = target.thumbnailUrl,
-                                    playlist = target.type == BrowseType.PLAYLIST,
-                                )
-                            },
-                    )
+                    startDownload(songs, downloadTarget)
+                }.takeIf { downloadable },
+                onChooseDownloadFormat = act { songs ->
+                    if (songs.isNotEmpty()) {
+                        formatDownloadFrom = downloadTarget
+                        formatDownloadSongs = songs
+                    }
                 }.takeIf { downloadable },
                 // The same link a share off YouTube Music's own overflow
                 // gives — built from the browse id rather than fetched,
@@ -5978,6 +6054,24 @@ private fun BitChordApp(
                                 onFailure = { UiState.Error(context.getString(R.string.failed)) },
                             )
                         }
+                    }
+                } ?: offlineEditable?.let { p ->
+                    {
+                        browseActions = null
+                        val choice = offlinePlaylistChoices.first { it.browseId == p.browseId }
+                        if (detail?.browseId != p.browseId) {
+                            viewModel.openDetail(
+                                browseId = p.browseId,
+                                title = p.title,
+                                subtitle = choice.subtitle,
+                                thumbnailUrl = choice.thumbnailUrl,
+                                type = BrowseType.PLAYLIST,
+                            )
+                        }
+                        detailSearching = false
+                        reorderTarget = choice
+                        reorderEntries = UiState.Success(p.songs)
+                        reorderSaving = false
                     }
                 } ?: importEditable?.let { p ->
                     {

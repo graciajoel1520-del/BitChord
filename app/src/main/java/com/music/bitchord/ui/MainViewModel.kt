@@ -3404,9 +3404,13 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             // A playlist deleted while its page was still reachable — from
             // "Playing from", say — is an empty page, not a YouTube lookup.
             val playlist = OfflinePlaylists.get(browseId) ?: return UiState.Error(text(R.string.no_tracks_here))
-            return nonEmpty(LocalMediaRepository.present(context, playlist.songs)) {
-                text(if (playlist.isLiked) R.string.offline_liked_empty else R.string.offline_playlist_empty)
+            // Keep the playlist entry when the file is gone, while clearing
+            // its downloaded badge. The stored URI remains its playlist key.
+            val presentUris = LocalMediaRepository.present(context, playlist.songs).mapNotNullTo(HashSet()) { it.localUri }
+            val songs = playlist.songs.map { song ->
+                song.copy(localFileMissing = song.localUri?.let { it !in presentUris } ?: false)
             }
+            return UiState.Success(songs)
         }
         com.music.bitchord.data.spotify.LocalPlaylistStore.getPlaylist(browseId)?.let { playlist ->
             // Spotify's catalogue rows were matched against YouTube Music when
@@ -3460,7 +3464,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     }
                 }
             }
-            return nonEmpty(songs) { text(R.string.spotify_import_empty_playlist) }
+            return UiState.Success(songs)
         }
         remoteLibrary(browseId)?.let { return remoteSongsState(it) }
         LocalGroups.folderOf(browseId)?.let { folderId ->

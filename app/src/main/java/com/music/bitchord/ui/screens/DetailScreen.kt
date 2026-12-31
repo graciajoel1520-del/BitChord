@@ -721,6 +721,19 @@ fun DetailScreen(
             }
             if (!isArtist) aboutItem()
 
+            if (!isEmptyPlaylist && page.type == BrowseType.PLAYLIST && onAddSongsToPlaylist != null) {
+                item(key = "add-playlist-songs") {
+                    Box(Modifier.fillMaxWidth().padding(horizontal = HEADER_GUTTER, vertical = 8.dp)) {
+                        ActionPill(
+                            icon = Icons.Rounded.Add,
+                            label = stringResource(R.string.add_songs_to_playlist),
+                            onClick = onAddSongsToPlaylist,
+                            filled = true,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                }
+            }
             if (isEmptyPlaylist && onAddSongsToPlaylist != null) {
                 item(key = "empty-playlist") {
                     Column(
@@ -2146,7 +2159,7 @@ private fun CompactSongRow(
             )
         }
         if (downloadedTint != null) {
-            DownloadedBadge(song.videoId, downloadedTint, isLocal = song.localUri != null)
+            DownloadedBadge(song.videoId, downloadedTint, isLocal = song.localUri != null && !song.localFileMissing)
         }
         RowMoreButton(onClick = onLongPress, tint = palette.onBackgroundVariant)
     }
@@ -2211,7 +2224,7 @@ private fun SuggestedSongRow(
             )
         }
         if (downloadedTint != null) {
-            DownloadedBadge(song.videoId, downloadedTint, isLocal = song.localUri != null)
+            DownloadedBadge(song.videoId, downloadedTint, isLocal = song.localUri != null && !song.localFileMissing)
         }
         Spacer(Modifier.width(8.dp))
         Box(

@@ -497,8 +497,12 @@
     <string name="animated_cover_art_subtitle">Plays the looping video some releases ship instead of a still sleeve</string>
     <string name="dont_repeat_songs_subtitle">AutoPlay won’t suggest a song already played or suggested this session</string>
     <string name="download_quality_subtitle">%1$s per track, whatever the connection</string>
-    <string name="download_lossless_only_detail">FLAC or ALAC only; skip songs without a lossless source</string>
-    <string name="download_flac_not_found">No FLAC or ALAC was found from your enabled addons. This song was not downloaded.</string>
+    <string name="download_lossless_only_detail">FLAC only; skip songs without a FLAC source</string>
+    <string name="download_flac_not_found">No FLAC was found in the enabled addons. This song was not downloaded.</string>
+    <string name="choose_download_format">Choose download format</string>
+    <string name="download_format_hint">Choose a format for this download. Availability depends on the source. Audio is saved in its original format.</string>
+    <string name="download_format_not_found">%1$s is unavailable for this song. Choose another format.</string>
+    <string name="download_opus_export_unavailable">Opus in WebM cannot be exported to the Music folder. Turn off export or choose AAC.</string>
     <string name="filter_non_music_audio">Filter non-music audio</string>
     <string name="filter_non_music_audio_subtitle">Hides clips under 30 seconds, WAV files, voice notes, recordings and system sounds</string>
     <string name="performance">Performance</string>
@@ -990,6 +994,9 @@
     <string name="downloading">Downloading</string>
     <string name="delete_playlist">Delete playlist</string>
     <string name="delete_download">Delete download</string>
+    <string name="delete_download_keeps_playlist">The audio file will be deleted from this device. The song will remain in the playlist.</string>
+    <string name="download_deleted">Audio file deleted</string>
+    <string name="download_delete_failed">Could not delete the audio file</string>
     <string name="delete_playlist_confirmation">Delete “%1$s”? Tap again to confirm.</string>
     <string name="delete_download_confirmation">Remove “%1$s” from this device? Tap again to confirm.</string>
     <string name="running">Running</string>

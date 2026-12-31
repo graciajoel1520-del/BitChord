@@ -16,12 +16,12 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /**
- * A playlist of files on this device, made in the Local Music folder's
- * Playlists tab — the offline player's own playlists, which never touch the
- * account. [LIKED_ID] is always there and always first.
+ * A playlist saved on this device, independent of the account. User-created
+ * playlists can contain device files and streaming tracks. [LIKED_ID] is
+ * always there and always first.
  *
- * Tracks are held by [Song.localUri], the one thing about a file that the
- * folder, the player and a download all agree on. A track's row is kept whole
+ * Device tracks are held by [Song.localUri] and other tracks by [Song.videoId].
+ * A track's row is kept whole
  * so the page can be drawn without listing the device first; whether the file
  * is still there is asked when the page is read (see
  * [LocalMediaRepository.present]), not by rewriting the record.
@@ -114,7 +114,8 @@ object OfflinePlaylists {
         val playlist = OfflinePlaylist(
             id = "p" + System.currentTimeMillis().toString(36),
             title = title.trim(),
-            songs = songs.filter { it.localUri != null }.distinctBy { it.localUri }.map { it.stored() },
+            songs = songs.filter { it.videoId.isNotBlank() || it.localUri != null }
+                .distinctBy { it.playlistKey() }.map { it.stored() },
         )
         mutate { it + playlist }
         return playlist
@@ -127,14 +128,19 @@ object OfflinePlaylists {
      * [AddResult.added] counts the playlists that took at least one of them.
      */
     fun add(ids: Collection<String>, songs: List<Song>): AddResult {
-        val incoming = songs.filter { it.localUri != null }.distinctBy { it.localUri }
+        val incoming = songs.filter { it.videoId.isNotBlank() || it.localUri != null }
+            .distinctBy { it.playlistKey() }
         var added = 0
         var alreadyThere = 0
         mutate { list ->
             list.map { playlist ->
                 if (playlist.id !in ids) return@map playlist
-                val known = playlist.songs.mapTo(HashSet()) { it.localUri }
-                val fresh = incoming.filter { known.add(it.localUri) }.map { it.stored() }
+                val known = playlist.songs.mapTo(HashSet()) { it.playlistKey() }
+                val knownVideos = playlist.songs.mapTo(HashSet()) { it.videoId }
+                val fresh = incoming.filter {
+                    (!playlist.isLiked || it.localUri != null) &&
+                        it.videoId !in knownVideos && known.add(it.playlistKey()) && knownVideos.add(it.videoId)
+                }.map { it.stored() }
                 if (fresh.isEmpty()) {
                     alreadyThere++
                     return@map playlist
@@ -149,11 +155,18 @@ object OfflinePlaylists {
 
     fun remove(browseId: String, song: Song) {
         val id = browseId.removePrefix(PREFIX)
-        val key = song.localUri ?: return
+        val key = song.playlistKey()
         mutate { list ->
-            list.map { if (it.id == id) it.copy(songs = it.songs.filterNot { s -> s.localUri == key }) else it }
+            list.map { if (it.id == id) it.copy(songs = it.songs.filterNot { s -> s.playlistKey() == key }) else it }
         }
     }
+
+    fun replaceSongs(browseId: String, songs: List<Song>) {
+        val id = get(browseId)?.takeUnless { it.isLiked }?.id ?: return
+        mutate { list -> list.map { if (it.id == id) it.copy(songs = songs.map { s -> s.stored() }) else it } }
+    }
+
+    private fun Song.playlistKey(): String = localUri ?: videoId
 
     /** Liked is the app's, not the user's: it can't be renamed or deleted. */
     fun rename(browseId: String, title: String) {
@@ -199,11 +212,18 @@ object OfflinePlaylists {
         artistId = artistId,
         albumId = albumId,
         albumName = albumName,
+        isVideo = isVideo,
+        isVideoOrigin = isVideoOrigin,
+        isPodcast = isPodcast,
         localUri = localUri,
+        downloadFormat = downloadFormat,
         localPath = localPath,
         localDateAddedSeconds = localDateAddedSeconds,
         localDateModifiedSeconds = localDateModifiedSeconds,
         trackNumber = trackNumber,
+        sourceQuality = sourceQuality,
+        sourceHiRes = sourceHiRes,
+        isExplicit = isExplicit,
     )
 
     private fun load(): List<OfflinePlaylist> {
@@ -251,8 +271,15 @@ object OfflinePlaylists {
         putOpt("artistId", artistId)
         putOpt("albumId", albumId)
         putOpt("albumName", albumName)
+        put("isVideo", isVideo)
+        put("isVideoOrigin", isVideoOrigin)
+        put("isPodcast", isPodcast)
         putOpt("localUri", localUri)
+        putOpt("downloadFormat", downloadFormat)
         putOpt("localPath", localPath)
+        putOpt("sourceQuality", sourceQuality)
+        put("sourceHiRes", sourceHiRes)
+        isExplicit?.let { put("isExplicit", it) }
         localDateAddedSeconds?.let { put("added", it) }
         localDateModifiedSeconds?.let { put("modified", it) }
         trackNumber?.let { put("track", it) }
@@ -260,9 +287,10 @@ object OfflinePlaylists {
 
     private fun songFrom(obj: JSONObject): Song? {
         fun JSONObject.text(key: String): String? = if (isNull(key)) null else optString(key).takeIf { it.isNotEmpty() }
-        val uri = obj.text("localUri") ?: return null
+        val uri = obj.text("localUri")
+        val id = obj.text("videoId") ?: uri ?: return null
         return Song(
-            videoId = obj.text("videoId") ?: uri,
+            videoId = id,
             title = obj.optString("title"),
             artist = obj.optString("artist"),
             thumbnailUrl = obj.text("thumbnailUrl"),
@@ -270,8 +298,15 @@ object OfflinePlaylists {
             artistId = obj.text("artistId"),
             albumId = obj.text("albumId"),
             albumName = obj.text("albumName"),
+            isVideo = obj.optBoolean("isVideo"),
+            isVideoOrigin = obj.optBoolean("isVideoOrigin", obj.optBoolean("isVideo")),
+            isPodcast = obj.optBoolean("isPodcast"),
             localUri = uri,
+            downloadFormat = obj.text("downloadFormat"),
             localPath = obj.text("localPath"),
+            sourceQuality = obj.text("sourceQuality"),
+            sourceHiRes = obj.optBoolean("sourceHiRes"),
+            isExplicit = if (obj.isNull("isExplicit")) null else obj.optBoolean("isExplicit"),
             localDateAddedSeconds = if (obj.has("added")) obj.getLong("added") else null,
             localDateModifiedSeconds = if (obj.has("modified")) obj.getLong("modified") else null,
             trackNumber = if (obj.has("track")) obj.getInt("track") else null,

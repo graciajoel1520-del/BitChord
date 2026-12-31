@@ -162,6 +162,7 @@
     <string name="play_next">Reproducir después</string>
     <string name="playlist">playlist</string>
     <string name="playlist_action">Lista de reproducción</string>
+    <string name="add_to_playlist">Agregar a la playlist</string>
     <string name="playlists">Listas de reproducción</string>
     <string name="recent_search_edit">Editar “%1$s”</string>
     <string name="recent_search_remove">Quitar “%1$s” de las búsquedas recientes</string>

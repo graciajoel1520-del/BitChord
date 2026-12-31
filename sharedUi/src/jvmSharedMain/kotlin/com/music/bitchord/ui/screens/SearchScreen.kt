@@ -39,6 +39,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.NorthWest
@@ -171,6 +172,7 @@ fun SearchScreen(
     sourceSwitcher: (@Composable () -> Unit)? = null,
     /** Persistent destination shown while songs are being added to a playlist. */
     playlistAddTargetLabel: String? = null,
+    onAddSongToPlaylist: ((Song) -> Unit)? = null,
     onCancelPlaylistAdd: () -> Unit = {},
 ) {
     val focusRequester = remember { FocusRequester() }
@@ -304,6 +306,7 @@ fun SearchScreen(
                     isPlaying = isPlaying,
                     onSongClick = onLibrarySongClick,
                     onSongLongPress = onSongLongPress,
+                    onAddSongToPlaylist = onAddSongToPlaylist,
                     onSongSwipe = onSongSwipe,
                     isBlocked = if (searchingAddons) isBlocked else { _ -> false },
                     onBlockedSongClick = onBlockedSongClick,
@@ -367,6 +370,7 @@ fun SearchScreen(
                             ) {
                                 TopResultCard(
                                     song = topResult.song,
+                                    addingToPlaylist = onAddSongToPlaylist != null,
                                     onPlay = { onTopResultPlay(topResult.song) },
                                     onPlaylist = { onTopResultPlaylist(topResult.song) },
                                     onLongPress = { onSongLongPress(topResult.song) },
@@ -412,6 +416,7 @@ fun SearchScreen(
                                     isCurrent = isCurrentRow(row.song),
                                     isPlaying = isPlaying && isCurrentRow(row.song),
                                     searchPlayingStyle = true,
+                                    trailing = addToPlaylistButton(row.song, onAddSongToPlaylist),
                                 )
                                 is SearchResult.Browse -> BrowseRow(
                                     item = row.item,
@@ -460,6 +465,18 @@ private fun searchSections(rows: List<SearchResult>, filter: SearchFilter): List
  * plain song rows. An artist or album hit needs no row of its own — every
  * track under that name matches too, so they are already here.
  */
+private fun addToPlaylistButton(song: Song, onAdd: ((Song) -> Unit)?): (@Composable () -> Unit)? {
+    if (onAdd == null) return null
+    return {
+        IconButton(onClick = { onAdd(song) }) {
+            Icon(
+                imageVector = Icons.Rounded.Add,
+                contentDescription = stringResource(Res.string.add_to_playlist),
+            )
+        }
+    }
+}
+
 private fun LazyListScope.librarySearchResults(
     query: String,
     results: UiState<List<Song>>?,
@@ -472,6 +489,7 @@ private fun LazyListScope.librarySearchResults(
     isPlaying: Boolean,
     onSongClick: (List<Song>, Int) -> Unit,
     onSongLongPress: (Song) -> Unit,
+    onAddSongToPlaylist: ((Song) -> Unit)?,
     onSongSwipe: (Song) -> Unit,
     isBlocked: (Song) -> Boolean,
     onBlockedSongClick: (Song) -> Unit,
@@ -522,6 +540,7 @@ private fun LazyListScope.librarySearchResults(
                     isPlaying = isPlaying && isCurrentRow(song),
                     searchPlayingStyle = true,
                     showSourceQuality = addons,
+                    trailing = addToPlaylistButton(song, onAddSongToPlaylist),
                 )
                 if (index < tracks.lastIndex) {
                     HorizontalDivider(
@@ -540,6 +559,7 @@ private fun LazyListScope.librarySearchResults(
 @Composable
 private fun TopResultCard(
     song: Song,
+    addingToPlaylist: Boolean,
     onPlay: () -> Unit,
     onPlaylist: () -> Unit,
     onLongPress: () -> Unit,
@@ -606,7 +626,7 @@ private fun TopResultCard(
             ) {
                 Icon(Icons.AutoMirrored.Rounded.PlaylistAdd, contentDescription = null)
                 Spacer(Modifier.width(6.dp))
-                Text(stringResource(Res.string.playlist_action))
+                Text(stringResource(if (addingToPlaylist) Res.string.add_to_playlist else Res.string.playlist_action))
             }
         }
     }

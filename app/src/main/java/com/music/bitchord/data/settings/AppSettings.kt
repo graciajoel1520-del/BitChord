@@ -129,7 +129,7 @@ enum class DownloadQuality(
     LOSSLESS(
         Int.MAX_VALUE,
         "Lossless",
-        "FLAC/ALAC only; skip when unavailable",
+        "FLAC only; skip when unavailable",
         "~35 MB",
         true,
     ),

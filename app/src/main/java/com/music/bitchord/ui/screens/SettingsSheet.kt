@@ -2672,13 +2672,11 @@ private fun AudioQuality.localizedLabel(): String = stringResource(
 )
 
 @Composable
-private fun DownloadQuality.localizedLabel(): String = stringResource(
-    when (this) {
-        DownloadQuality.STANDARD -> R.string.standard
-        DownloadQuality.HIGH -> R.string.high
-        DownloadQuality.LOSSLESS -> R.string.lossless
-    },
-)
+private fun DownloadQuality.localizedLabel(): String = when (this) {
+    DownloadQuality.STANDARD -> stringResource(R.string.standard)
+    DownloadQuality.HIGH -> stringResource(R.string.high)
+    DownloadQuality.LOSSLESS -> "FLAC"
+}
 
 @Composable
 private fun ThemeMode.localizedLabel(): String = stringResource(

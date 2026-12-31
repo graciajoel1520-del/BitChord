@@ -115,6 +115,7 @@ fun BrowseActionsMenu(
     /** Null where the menu was opened from the page it would navigate to. */
     onOpen: (() -> Unit)? = null,
     onDownloadAll: (() -> Unit)? = null,
+    onChooseDownloadFormat: (() -> Unit)? = null,
     /**
      * Shares the release's own YouTube Music link — the album/playlist
      * counterpart to a track's own Share tile in [SongActionsMenu]. Null for
@@ -253,6 +254,9 @@ fun BrowseActionsMenu(
                     },
                     onClick = download,
                 )
+            }
+            onChooseDownloadFormat?.let {
+                ActionRow(SfIcons.Download, stringResource(R.string.choose_download_format), onClick = it)
             }
             onOpen?.let {
                 ActionRow(
